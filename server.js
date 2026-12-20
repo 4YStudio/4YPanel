@@ -156,9 +156,11 @@ const isNode = path.basename(process.execPath).toLowerCase().startsWith('node');
 // argv also only contains extracted paths. The original wrapper path is lost.
 // Strategy:
 //   1. Detect caxa by checking if execPath contains '/caxa/applications/'
-//   2. Extract the executable name from the extraction path pattern:
+//   2. Prefer the wrapper path inherited from cluster master (env) or the parent process
+//      executable (Linux /proc/<ppid>/exe) so renamed executables still work;
+//   3. Otherwise extract the build-time executable name from the extraction path pattern
 //      /tmp/caxa/applications/<executable-name>/<hash>/<version>/node
-//   3. Resolve it against process.cwd() (the directory where user ran the command)
+//      and resolve it against process.cwd() / argv dirs.
 let APP_EXECUTABLE = null;
 
 const _isDaemon = process.argv.includes('--daemon');
@@ -172,30 +174,55 @@ if (_isDaemon || !isNode) {
 // --- Method 1: Detect caxa environment from extraction path ---
 const caxaMatch = process.execPath.match(/[\/\\]caxa[\/\\]applications[\/\\]([^\/\\]+)[\/\\]/);
 if (caxaMatch) {
-    const exeName = caxaMatch[1]; // e.g. "4YPanel-263-linux-x64"
-    console.log(`  Detected caxa environment, executable name: ${exeName}`);
-    
-    // Try multiple possible locations for the wrapper
-    const candidateDirs = [
-        process.cwd(),
-        ...(process.argv[0] ? [path.dirname(path.resolve(process.argv[0]))] : []),
-        ...(process.argv[1] ? [path.dirname(path.resolve(process.argv[1]))] : [])
-    ];
-    
-    // Remove duplicates
-    const uniqueDirs = [...new Set(candidateDirs)];
-    
-    for (const dir of uniqueDirs) {
-        const candidate = path.join(dir, exeName);
-        console.log(`  Looking for wrapper at: ${candidate}`);
-        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-            APP_EXECUTABLE = candidate;
-            if (_isDaemon || !isNode) console.log(`  Found caxa wrapper: ${APP_EXECUTABLE}`);
-            break;
+    const exeName = caxaMatch[1]; // build-time archive name, e.g. "4YPanel-265-linux-x64"
+    console.log(`  Detected caxa environment (build name: ${exeName})`);
+
+    // 1) Inherited from cluster master (workers inherit process.env)
+    const inheritedExe = process.env._4YPANEL_EXECUTABLE;
+    if (inheritedExe) {
+        try {
+            if (fs.existsSync(inheritedExe) && fs.statSync(inheritedExe).isFile()) {
+                APP_EXECUTABLE = path.resolve(inheritedExe);
+                console.log(`  Using inherited caxa wrapper path: ${APP_EXECUTABLE}`);
+            }
+        } catch (_) { }
+    }
+
+    // 2) Parent process executable (Linux /proc). Works even when the wrapper was renamed.
+    //    Skip when parent is a node process (e.g. cluster worker whose parent is the master).
+    if (!APP_EXECUTABLE && process.platform === 'linux' && process.ppid && process.ppid > 1) {
+        try {
+            let parentExe = fs.readlinkSync(`/proc/${process.ppid}/exe`);
+            parentExe = parentExe.replace(/ \(deleted\)$/, '');
+            const parentBase = path.basename(parentExe).toLowerCase();
+            const parentIsNode = parentBase === 'node' || parentBase === 'nodejs' || parentBase.startsWith('node');
+            const parentInCaxaTemp = /[\/\\]caxa[\/\\]/.test(parentExe);
+            if (!parentIsNode && !parentInCaxaTemp && fs.existsSync(parentExe) && fs.statSync(parentExe).isFile()) {
+                APP_EXECUTABLE = parentExe;
+                console.log(`  Found caxa wrapper via parent process: ${APP_EXECUTABLE}`);
+            }
+        } catch (_) { }
+    }
+
+    // 3) Fallback: look for the build-time filename in cwd / argv dirs
+    if (!APP_EXECUTABLE) {
+        const candidateDirs = [
+            process.cwd(),
+            ...(process.argv[0] ? [path.dirname(path.resolve(process.argv[0]))] : []),
+            ...(process.argv[1] ? [path.dirname(path.resolve(process.argv[1]))] : [])
+        ];
+        const uniqueDirs = [...new Set(candidateDirs)];
+        for (const dir of uniqueDirs) {
+            const candidate = path.join(dir, exeName);
+            if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+                APP_EXECUTABLE = candidate;
+                if (_isDaemon || !isNode) console.log(`  Found caxa wrapper: ${APP_EXECUTABLE}`);
+                break;
+            }
         }
     }
-    
-    // If still not found, try scanning argv for any non-js, non-node file
+
+    // 4) If still not found, try scanning argv for any non-js, non-node file
     if (!APP_EXECUTABLE) {
         for (const arg of process.argv) {
             if (!arg) continue;
@@ -265,6 +292,8 @@ if (!APP_EXECUTABLE) {
 
 if (APP_EXECUTABLE) {
     BASE_DIR = path.dirname(APP_EXECUTABLE);
+    // Share with cluster workers (forked after this point)
+    try { process.env._4YPANEL_EXECUTABLE = APP_EXECUTABLE; } catch (_) { }
     // Persist for post-restart recovery
     try {
         const dataDir = path.join(BASE_DIR, 'data');
@@ -7364,19 +7393,22 @@ threaded_server_support=false
             // 给予执行权限
             await fs.chmod(newExePath, '755');
 
-            // 使用实际的 asset 文件名（支持模糊匹配）
-            const newVersionedName = asset.name;
-            const newVersionedPath = path.join(path.dirname(APP_EXECUTABLE), newVersionedName);
+            // 版本化文件名（4YPanel-265-linux-x64）随新版本同步改名；
+            // 自定义文件名 / 一键安装的固定文件名 4YPanel 则保持不变，避免更新后启动命令失效
+            const currentExeName = path.basename(APP_EXECUTABLE);
+            const isVersionedName = /^4YPanel-\d+-linux-(x64|arm64)$/i.test(currentExeName);
+            const finalExeName = isVersionedName ? asset.name : currentExeName;
+            const finalExePath = path.join(path.dirname(APP_EXECUTABLE), finalExeName);
 
             // 备份旧版本
             if (await fs.pathExists(oldExePath)) await fs.remove(oldExePath);
             await fs.move(APP_EXECUTABLE, oldExePath);
 
-            // 替换为新版本（使用新版本名称）
-            await fs.move(newExePath, newVersionedPath);
+            // 替换为新版本
+            await fs.move(newExePath, finalExePath);
 
             // 更新 APP_EXECUTABLE 指向新路径
-            APP_EXECUTABLE = newVersionedPath;
+            APP_EXECUTABLE = finalExePath;
 
             // 更新持久化路径
             try {

@@ -1,5 +1,49 @@
 # 4YPanel 更新日志
 
+## [2.6.6] - 2026-12-20
+
+### ⚡ Linux 一键安装、caxa 重命名兼容修复与 Fabric 安装稳定性增强
+
+- **新增 Linux 一键安装脚本（仅支持 Linux）**：
+  - 新增 `scripts/install.sh`，并同步发布到官网 `docs/install.sh`；
+  - 一键命令：
+    ```bash
+    curl -fsSL https://4ystudio.github.io/4YPanel/install.sh | bash
+    ```
+  - 自动在当前运行目录创建 `4YPanel` 文件夹；
+  - 自动检测系统架构（`amd64` / `arm64`），分别匹配 `linux-x64` / `linux-arm64` 发布包；
+  - 自动测试 GitHub 直连与多个 GitHub 代理线路（`ghfast.top`、`hk.gh-proxy.org`、`ghproxy.net`、`gh.ddlc.top`、`hub.gitmirror.com`、`mirror.ghproxy.com`），按实测延迟选择可用且最快的线路；
+  - 自动获取最新正式版本：优先 GitHub Release API，失败时通过 `releases/latest` 重定向解析 tag 并拼接下载地址；
+  - 下载后校验 Linux ELF 文件头，线路失败自动切换备用线路重试；
+  - 使用当前运行用户执行 `chmod +x`，最后询问是否立即启动面板（输入 `y` 直接启动，否则退出）；
+  - 支持重复运行更新可执行文件，并保留已有 `data/`、`instances/` 数据；
+  - 在 `README.md` 中英文文档及官网 `docs/index.html` 快速开始区域新增一键安装入口与复制按钮，并同步更新官网版本角标与静态资源缓存参数。
+
+- **修复 caxa 打包程序重命名后被误判为开发环境的问题**：
+  - 旧版在 caxa 环境下只按构建时原始文件名查找 wrapper，安装脚本将可执行文件命名为 `4YPanel` 后会查找失败，继而显示「开发环境，前台启动面板」，导致无法正常后台启动以及 `stop` / `restart` 等命令异常；
+  - 新增多级 wrapper 解析策略：优先继承 cluster master 传递的可执行文件路径；Linux 下通过 `/proc/<ppid>/exe` 获取父进程 wrapper 真实路径（支持任意重命名）；保留原始文件名扫描与新环境变量传递兜底；
+  - 系统在线更新时，版本化文件名（如 `4YPanel-265-linux-x64`）继续同步为新版本文件名；固定名 `4YPanel` 或自定义文件名则保持不变，避免更新后启动命令失效；
+  - 修复一键安装后的 `./4YPanel` 无法正常后台启动、`./4YPanel stop` 等命令不可用的问题。
+
+- **修复实例初始化（Setup Wizard）中选择 Fabric 时版本列表偶发 500、下载进度界面自动跳回问题**：
+  - **Fabric 版本列表稳定性**：
+    - 新增 Fabric Meta 专用请求层，统一处理超时（8 秒）、重试（2 轮）与缓存（游戏版本 10 分钟、加载器版本 5 分钟）；
+    - 增加官方源 `meta.fabricmc.net` 与国内镜像 `bmclapi2.bangbang93.com/fabric-meta` 双源容灾，自动记忆最近可用源；
+    - 网络失败时回退到过期缓存兜底；对版本号进行 URL 编码；
+    - 全部 Fabric 版本相关接口（`/api/setup/versions/*`、`/api/loader/versions/*`、`/api/fabric/versions/*`）统一接入该请求层。
+  - **安装进度与错误展示**：
+    - 服务端在返回 `/api/setup/install` 响应前先重置进度，避免客户端轮询读到上一次失败遗留的 `error` 状态；
+    - 前端收到 `error` 进度后保持在进度卡片中展示错误原因与「重新尝试安装」按钮，不再直接跳回版本选择界面；
+    - 修复安装启动请求本身失败时同样误跳回选择界面的问题；
+    - 错误发生后自动停止轮询，Socket 进度监听改为始终注册；
+    - 下载函数增加 3 次自动重试（45 秒超时），进度文案显示重试次数，重试前清理半成品文件；
+    - 安装最终失败时清理新建的半成品核心文件，并在存在旧核心时恢复备份，避免残留无效核心被误判为已安装。
+
+- **版本与资源**：
+  - 版本号由 `2.6.5` 提升至 `2.6.6`；
+  - `public/index.html`、`docs/index.html` 中静态资源缓存参数及官网角标同步更新为 `2.6.6`；
+  - `docs/sw.js` Service Worker 缓存版本更新为 `4ypanel-landing-v2.6.6`。
+
 ## [2.6.5] - 2026-12-17
 
 ### 🎨 面板设置界面全面重构：全新全高工作台布局与移动端适配

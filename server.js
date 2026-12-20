@@ -34,9 +34,9 @@ try {
 } catch (_) {}
 
 const pkgInfo = (() => {
-    try { return require('./package.json'); } catch (e) { return { version: '2.6.5' }; }
+    try { return require('./package.json'); } catch (e) { return { version: '2.6.6' }; }
 })();
-const APP_VERSION = pkgInfo.version || '2.6.5';
+const APP_VERSION = pkgInfo.version || '2.6.6';
 const STARTUP_TIME = Date.now();
 const APP_CODENAME = 'Universal Multi-Architecture Support';
 const MODRINTH_UA = `CloudSpeak/4YPanel/${APP_VERSION} (henvei@cloudspeak.com)`;
@@ -3300,97 +3300,133 @@ threaded_server_support=false
         const { stepText = '正在下载文件...', headers = {}, weightPercent = [10, 90] } = options;
         const [startPercent, endPercent] = weightPercent;
         const fileName = path.basename(targetPath);
+        const maxAttempts = Math.max(1, options.retries || 3);
+        let lastError = null;
 
-        updateSetupProgress(instanceId, {
-            isInstalling: true,
-            step: 'downloading',
-            stepText,
-            fileName,
-            processedSize: 0,
-            totalSize: 0,
-            speed: 0,
-            percent: startPercent,
-            error: null
-        });
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            const attemptStepText = attempt === 1 ? stepText : `${stepText}（重试 ${attempt - 1}/${maxAttempts - 1}）`;
+            updateSetupProgress(instanceId, {
+                isInstalling: true,
+                step: 'downloading',
+                stepText: attemptStepText,
+                fileName,
+                processedSize: 0,
+                totalSize: 0,
+                speed: 0,
+                percent: startPercent,
+                error: null
+            });
 
-        const response = await axios({
-            url,
-            method: 'GET',
-            responseType: 'stream',
-            headers
-        });
+            try {
+                const response = await axios({
+                    url,
+                    method: 'GET',
+                    responseType: 'stream',
+                    headers,
+                    timeout: 45000
+                });
 
-        const totalSize = parseInt(response.headers['content-length'] || 0, 10);
-        let processedSize = 0;
-        let lastTime = Date.now();
-        let lastBytes = 0;
-        let currentSpeed = 0;
+                const totalSize = parseInt(response.headers['content-length'] || 0, 10);
+                let processedSize = 0;
+                let lastTime = Date.now();
+                let lastBytes = 0;
+                let currentSpeed = 0;
+                const writer = fs.createWriteStream(targetPath);
 
-        const writer = fs.createWriteStream(targetPath);
+                await new Promise((resolve, reject) => {
+                    let settled = false;
+                    const finish = (err) => {
+                        if (settled) return;
+                        settled = true;
+                        if (err) reject(err);
+                        else resolve();
+                    };
 
-        return new Promise((resolve, reject) => {
-            response.data.on('data', chunk => {
-                processedSize += chunk.length;
-                const now = Date.now();
-                const elapsed = now - lastTime;
-                if (elapsed >= 300) {
-                    const diffBytes = processedSize - lastBytes;
-                    currentSpeed = Math.round((diffBytes / (elapsed / 1000)));
-                    lastTime = now;
-                    lastBytes = processedSize;
+                    response.data.on('data', chunk => {
+                        processedSize += chunk.length;
+                        const now = Date.now();
+                        const elapsed = now - lastTime;
+                        if (elapsed >= 300) {
+                            const diffBytes = processedSize - lastBytes;
+                            currentSpeed = Math.round((diffBytes / (elapsed / 1000)));
+                            lastTime = now;
+                            lastBytes = processedSize;
 
-                    const downloadRatio = totalSize > 0 ? (processedSize / totalSize) : 0;
-                    const percent = Math.min(endPercent, Math.round(startPercent + downloadRatio * (endPercent - startPercent)));
+                            const downloadRatio = totalSize > 0 ? (processedSize / totalSize) : 0;
+                            const percent = Math.min(endPercent, Math.round(startPercent + downloadRatio * (endPercent - startPercent)));
 
+                            updateSetupProgress(instanceId, {
+                                isInstalling: true,
+                                step: 'downloading',
+                                stepText: attemptStepText,
+                                fileName,
+                                processedSize,
+                                totalSize,
+                                speed: currentSpeed,
+                                percent
+                            });
+                        }
+                    });
+
+                    response.data.on('error', err => {
+                        try { writer.destroy(); } catch (_) {}
+                        finish(err);
+                    });
+
+                    writer.on('error', err => {
+                        try { response.data.destroy(); } catch (_) {}
+                        finish(err);
+                    });
+
+                    writer.on('finish', () => {
+                        updateSetupProgress(instanceId, {
+                            isInstalling: true,
+                            step: 'downloading',
+                            stepText: '下载完成，正在写入配置...',
+                            fileName,
+                            processedSize: totalSize > 0 ? totalSize : processedSize,
+                            totalSize: totalSize > 0 ? totalSize : processedSize,
+                            speed: 0,
+                            percent: endPercent
+                        });
+                        finish();
+                    });
+
+                    response.data.pipe(writer);
+                });
+
+                return;
+            } catch (err) {
+                lastError = err;
+                try {
+                    if (fs.existsSync(targetPath)) await fs.remove(targetPath);
+                } catch (_) {}
+
+                if (attempt < maxAttempts) {
+                    console.warn(`[Download] ${fileName} 下载失败 (${attempt}/${maxAttempts}): ${err.message}，准备重试`);
                     updateSetupProgress(instanceId, {
                         isInstalling: true,
                         step: 'downloading',
-                        stepText,
-                        fileName,
-                        processedSize,
-                        totalSize,
-                        speed: currentSpeed,
-                        percent
+                        stepText: `${stepText}（网络波动，即将重试 ${attempt}/${maxAttempts - 1}）`,
+                        processedSize: 0,
+                        totalSize: 0,
+                        speed: 0,
+                        percent: startPercent,
+                        error: null
                     });
+                    await new Promise(r => setTimeout(r, 700 * attempt));
+                    continue;
                 }
-            });
+            }
+        }
 
-            response.data.pipe(writer);
-
-            writer.on('finish', () => {
-                updateSetupProgress(instanceId, {
-                    isInstalling: true,
-                    step: 'downloading',
-                    stepText: '下载完成，正在写入配置...',
-                    fileName,
-                    processedSize: totalSize > 0 ? totalSize : processedSize,
-                    totalSize: totalSize > 0 ? totalSize : processedSize,
-                    speed: 0,
-                    percent: endPercent
-                });
-                resolve();
-            });
-
-            writer.on('error', err => {
-                updateSetupProgress(instanceId, {
-                    isInstalling: false,
-                    step: 'error',
-                    stepText: '下载失败: ' + err.message,
-                    error: err.message
-                });
-                reject(err);
-            });
-
-            response.data.on('error', err => {
-                updateSetupProgress(instanceId, {
-                    isInstalling: false,
-                    step: 'error',
-                    stepText: '网络连接异常: ' + err.message,
-                    error: err.message
-                });
-                reject(err);
-            });
+        updateSetupProgress(instanceId, {
+            isInstalling: false,
+            step: 'error',
+            stepText: '下载失败: ' + (lastError ? lastError.message : '未知网络错误'),
+            error: lastError ? lastError.message : '未知网络错误'
         });
+        throw lastError || new Error('下载失败');
     };
 
     app.get('/api/setup/progress', requireAuth, withInstance, (req, res) => {
@@ -3435,6 +3471,69 @@ threaded_server_support=false
         }
     });
 
+    // --- Fabric Meta 请求增强：超时、多源容灾、重试与缓存，避免外部接口波动导致 500 ---
+    const FABRIC_META_HOSTS = [
+        'https://meta.fabricmc.net',
+        'https://bmclapi2.bangbang93.com/fabric-meta'
+    ];
+    let fabricMetaPreferredHost = 0;
+    const fabricMetaCache = new Map();
+    const fetchFabricMetaJson = async (endpointPath, cacheKey, ttlMs = 10 * 60 * 1000) => {
+        const now = Date.now();
+        const cached = fabricMetaCache.get(cacheKey);
+        if (cached && (now - cached.time) < ttlMs) return cached.data;
+
+        let lastError = null;
+        for (let round = 1; round <= 2; round++) {
+            const orderedHosts = [
+                ...FABRIC_META_HOSTS.slice(fabricMetaPreferredHost),
+                ...FABRIC_META_HOSTS.slice(0, fabricMetaPreferredHost)
+            ];
+            for (const host of orderedHosts) {
+                const url = `${host}${endpointPath}`;
+                try {
+                    const resp = await axios.get(url, {
+                        timeout: 8000,
+                        headers: {
+                            'User-Agent': `Mozilla/5.0 (compatible; 4YPanel/${APP_VERSION}; +https://github.com/4YStudio/4YPanel)`,
+                            'Accept': 'application/json'
+                        }
+                    });
+                    if (!Array.isArray(resp.data)) {
+                        throw new Error('Fabric Meta 返回格式异常');
+                    }
+                    const hostIdx = FABRIC_META_HOSTS.indexOf(host);
+                    if (hostIdx >= 0) fabricMetaPreferredHost = hostIdx;
+                    fabricMetaCache.set(cacheKey, { time: Date.now(), data: resp.data });
+                    return resp.data;
+                } catch (e) {
+                    lastError = e;
+                    console.warn(`[FabricMeta] 请求失败 (第 ${round} 轮, ${host}): ${endpointPath} - ${e.message}`);
+                }
+            }
+            if (round < 2) await new Promise(r => setTimeout(r, 400));
+        }
+        if (cached && Array.isArray(cached.data)) {
+            console.warn(`[FabricMeta] 使用过期缓存兜底: ${cacheKey}`);
+            return cached.data;
+        }
+        throw lastError || new Error('Fabric Meta 请求失败');
+    };
+    const fetchFabricGameVersions = async () => {
+        const data = await fetchFabricMetaJson('/v2/versions/game', 'fabric:game');
+        return data.filter(v => v.stable).map(v => v.version);
+    };
+    const fetchFabricLoaderVersions = async (gameVersion) => {
+        if (!gameVersion) return [];
+        const encoded = encodeURIComponent(String(gameVersion));
+        const data = await fetchFabricMetaJson(
+            `/v2/versions/loader/${encoded}`,
+            `fabric:loader:${gameVersion}`,
+            5 * 60 * 1000
+        );
+        return [...new Set(data.map(v => v && v.loader && v.loader.version).filter(Boolean))];
+    };
+
     app.get('/api/setup/versions/mc', requireAuth, async (req, res) => {
         const loaderType = req.query.loaderType || 'fabric';
         try {
@@ -3454,9 +3553,7 @@ threaded_server_support=false
                 const versions = await fetchVanillaMcVersions();
                 return res.json(versions);
             } else {
-                const resp = await axios.get('https://meta.fabricmc.net/v2/versions/game');
-                const stable = resp.data.filter(v => v.stable).map(v => v.version);
-                return res.json(stable);
+                return res.json(await fetchFabricGameVersions());
             }
         } catch (e) {
             console.error(`[Setup] 获取 ${loaderType} MC版本列表失败:`, e.message);
@@ -3483,9 +3580,7 @@ threaded_server_support=false
             } else if (loaderType === 'vanilla') {
                 return res.json(['standard']);
             } else {
-                const resp = await axios.get(`https://meta.fabricmc.net/v2/versions/loader/${gameVersion}`);
-                const loaders = [...new Set(resp.data.map(v => v.loader.version))];
-                return res.json(loaders);
+                return res.json(await fetchFabricLoaderVersions(gameVersion));
             }
         } catch (e) {
             console.error(`[Setup] 获取 ${loaderType} 加载器版本失败:`, e.message);
@@ -3511,6 +3606,20 @@ threaded_server_support=false
 
         const loaderName = lt === 'neoforge' ? 'NeoForge' : lt.charAt(0).toUpperCase() + lt.slice(1);
         console.log(`Installing ${loaderName} Server: MC ${gameVersion}, Loader ${finalLoaderVersion || 'latest'}`);
+
+        // 必须在返回响应前重置进度，避免客户端轮询读到上一次失败留下的 error 状态
+        updateSetupProgress(instanceId, {
+            isInstalling: true,
+            step: 'preparing',
+            stepText: '正在启动安装任务...',
+            fileName: '',
+            processedSize: 0,
+            totalSize: 0,
+            speed: 0,
+            percent: 2,
+            error: null
+        });
+
         res.json({ success: true, message: 'Installation started' });
 
         try {
@@ -3710,12 +3819,20 @@ threaded_server_support=false
         const versionFile = path.join(instDir, 'server-version.json');
         const oldJarBackup = targetJar + '.bak';
 
+        instState.metaCache = null;
+        updateSetupProgress(instanceId, {
+            isInstalling: true,
+            step: 'preparing',
+            stepText: '正在准备安装环境...',
+            percent: 5,
+            error: null
+        });
+
         if (fs.existsSync(targetJar)) {
             await fs.copy(targetJar, oldJarBackup);
         }
 
         try {
-            instState.metaCache = null;
             updateSetupProgress(instanceId, {
                 isInstalling: true,
                 step: 'preparing',
@@ -3874,6 +3991,9 @@ threaded_server_support=false
             if (fs.existsSync(oldJarBackup)) {
                 await fs.copy(oldJarBackup, targetJar);
                 await fs.remove(oldJarBackup);
+            } else if (fs.existsSync(targetJar)) {
+                // 新建失败时清理半成品核心文件，避免被误判为已安装
+                try { await fs.remove(targetJar); } catch (_) {}
             }
             throw e;
         }
@@ -3933,9 +4053,7 @@ threaded_server_support=false
                 const versions = await fetchVanillaMcVersions();
                 return res.json(versions);
             } else {
-                const resp = await axios.get('https://meta.fabricmc.net/v2/versions/game');
-                const stable = resp.data.filter(v => v.stable).map(v => v.version);
-                return res.json(stable);
+                return res.json(await fetchFabricLoaderVersions(gameVersion));
             }
         } catch (e) {
             console.error(`[Loader] 获取 ${loaderType} MC版本列表失败:`, e.message);
@@ -3945,9 +4063,7 @@ threaded_server_support=false
 
     app.get('/api/fabric/versions/mc', requireAuth, async (req, res) => {
         try {
-            const resp = await axios.get('https://meta.fabricmc.net/v2/versions/game');
-            const stable = resp.data.filter(v => v.stable).map(v => v.version);
-            res.json(stable);
+            res.json(await fetchFabricGameVersions());
         } catch (e) { res.status(500).json({ error: 'Failed to fetch MC versions' }); }
     });
 
@@ -3970,9 +4086,7 @@ threaded_server_support=false
             } else if (loaderType === 'vanilla') {
                 return res.json(['standard']);
             } else {
-                const resp = await axios.get(`https://meta.fabricmc.net/v2/versions/loader/${gameVersion}`);
-                const loaders = [...new Set(resp.data.map(v => v.loader.version))];
-                return res.json(loaders);
+                return res.json(await fetchFabricLoaderVersions(gameVersion));
             }
         } catch (e) {
             console.error(`[Loader] 获取 ${loaderType} 核心版本失败:`, e.message);
@@ -3982,9 +4096,7 @@ threaded_server_support=false
 
     app.get('/api/fabric/versions/loader/:gameVersion', requireAuth, async (req, res) => {
         try {
-            const resp = await axios.get(`https://meta.fabricmc.net/v2/versions/loader/${req.params.gameVersion}`);
-            const loaders = [...new Set(resp.data.map(v => v.loader.version))];
-            res.json(loaders);
+            res.json(await fetchFabricLoaderVersions(req.params.gameVersion));
         } catch (e) { res.status(500).json({ error: 'Failed to fetch Fabric loader versions' }); }
     });
 

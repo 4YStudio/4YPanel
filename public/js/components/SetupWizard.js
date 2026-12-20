@@ -474,16 +474,24 @@ export default {
 
         const handleProgressUpdate = (prog) => {
             if (!prog) return;
+            const prevStep = progress.value.step;
             progress.value = { ...progress.value, ...prog };
-            if (prog.isInstalling || prog.step === 'downloading' || prog.step === 'installing' || prog.step === 'preparing' || prog.step === 'configuring') {
+            if (prog.isInstalling || prog.step === 'downloading' || prog.step === 'installing' || prog.step === 'preparing' || prog.step === 'configuring' || prog.step === 'error') {
                 installing.value = true;
-                store.isInstallingCore = true;
+                store.isInstallingCore = prog.step !== 'error';
             }
             if (prog.step === 'complete') {
                 finishSetup();
             } else if (prog.step === 'error') {
-                installing.value = false;
+                // 保留在进度/错误界面展示错误信息和重试按钮，不要跳回选择界面
+                if (pollTimer) {
+                    clearInterval(pollTimer);
+                    pollTimer = null;
+                }
                 store.isInstallingCore = false;
+                if (prevStep !== 'error') {
+                    showToast(t('setup.install_fail_toast') + (prog.error ? ': ' + prog.error : ''), 'danger');
+                }
             }
         };
 
@@ -552,6 +560,9 @@ export default {
                 });
                 showToast(t('setup.install_start_toast'), 'info');
 
+                // 若任务在响应返回前就已失败，保留错误界面，不再开启轮询
+                if (progress.value.step === 'error') return;
+
                 // 开启轮询双保险机制（仅根据 progress 状态同步，绝不根据粗暴的 isSetup 提前退出）
                 if (pollTimer) clearInterval(pollTimer);
                 let checks = 0;
@@ -576,10 +587,16 @@ export default {
                 }, 1000);
 
             } catch (e) {
-                installing.value = false;
+                const errMsg = e.response?.data?.error || e.message || '安装任务启动失败';
+                installing.value = true;
                 store.isInstallingCore = false;
-                progress.value.step = 'error';
-                progress.value.stepText = e.response?.data?.error || e.message;
+                progress.value = {
+                    ...progress.value,
+                    isInstalling: false,
+                    step: 'error',
+                    stepText: errMsg,
+                    error: errMsg
+                };
                 showToast(t('setup.install_fail_toast'), 'danger');
             }
         };
@@ -593,10 +610,9 @@ export default {
 
         onMounted(async () => {
             fetchMc();
-            if (socket.connected) {
-                socket.on(`setup_progress:${store.currentInstanceId}`, onSetupProgress);
-                socket.on('setup_progress', onSetupProgress);
-            }
+            // 始终注册监听（Socket 尚未连接时由 socket.io 缓冲，连接后即可接收）
+            socket.on(`setup_progress:${store.currentInstanceId}`, onSetupProgress);
+            socket.on('setup_progress', onSetupProgress);
             try {
                 const res = await api.get('/api/setup/progress');
                 if (res.data && res.data.isInstalling) {

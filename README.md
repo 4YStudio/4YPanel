@@ -92,19 +92,38 @@ A lightweight, modern, and high-performance Minecraft server web management pane
 > [!NOTE]
 > **系统支持说明**：目前项目官方预编译发布与测试环境仅支持 **Linux** (x64 / ARM64)。若需要在其他操作系统（如 Windows、macOS）运行，需自行克隆仓库后根据目标系统稍作修改并自行打包（或直接从源码启动）。
 
-#### 方式一：使用预编译可执行文件（推荐，Linux）
+#### 方式一：Linux 一键安装（推荐，仅支持 Linux）
 
-1. 从 [Releases](https://github.com/4YStudio/4YPanel/releases) 页面下载适用于您 Linux 架构的可执行文件（如 `4ypanel-linux-x64` 或 `4ypanel-linux-arm64`）
+将下面这行命令复制到 Linux 终端中运行（仅支持 Linux，自动识别 `amd64` / `arm64`）：
+
+```bash
+curl -fsSL https://4ystudio.github.io/4YPanel/install.sh | bash
+```
+
+脚本会自动完成以下流程：
+
+1. 在当前运行目录下创建 `4YPanel` 文件夹；
+2. 获取当前系统架构（`amd64` / `arm64`）；
+3. 测试 GitHub 直连与多个 GitHub 代理线路，自动选择可用且最快的线路；
+4. 下载最新正式版面板程序到 `./4YPanel/4YPanel`；
+5. 以当前运行用户执行 `chmod +x` 赋予可执行权限；
+6. 询问是否立即启动面板：输入 `y` 直接启动，输入其他内容或回车则退出脚本。
+
+> 安装完成后，可在 `4YPanel` 目录下执行 `./4YPanel start` 随时启动面板；脚本支持重复运行更新可执行文件，并会保留已有的 `data/`、`instances/` 等数据。
+
+#### 方式二：手动下载预编译可执行文件（Linux）
+
+1. 从 [Releases](https://github.com/4YStudio/4YPanel/releases) 页面下载适用于您 Linux 架构的可执行文件（如 `4YPanel-265-linux-x64` 或 `4YPanel-265-linux-arm64`）
 2. 将其放置在一个空目录中（推荐）
 3. 赋予执行权限并启动：
    ```bash
-   chmod +x 4ypanel-linux-x64
-   ./4ypanel-linux-x64 start
+   chmod +x 4YPanel-265-linux-x64
+   ./4YPanel-265-linux-x64 start
    ```
 4. 打开浏览器访问 `http://localhost:3000`
 5. 跟随设置向导安装新的 Minecraft 服务器，或指定现有的服务端 JAR 文件
 
-#### 方式二：从源码运行与跨平台自行打包（其他操作系统）
+#### 方式三：从源码运行与跨平台自行打包（其他操作系统）
 
 如果您需要在 Windows、macOS 等其他操作系统使用，或希望直接从源码运行面板：
 
@@ -142,15 +161,15 @@ npm run build
 **使用示例：**
 
 ```bash
-./4ypanel-linux-x64 start                      # 后台启动面板
-./4ypanel-linux-x64 stop                       # 停止面板
-./4ypanel-linux-x64 restart                    # 重启面板
-./4ypanel-linux-x64 host 0.0.0.0 8080          # 同时修改监听地址与端口
-./4ypanel-linux-x64 port 8080                  # 将端口改为 8080
-./4ypanel-linux-x64 reset-password             # 自动生成随机密码重置管理员
-./4ypanel-linux-x64 reset-password 12345678    # 将管理员密码重置为 12345678
-./4ypanel-linux-x64 reset-2fa                  # 重置 2FA 密钥并输出二维码
-./4ypanel-linux-x64 disable-2fa                # 应急彻底关闭 2FA
+./4YPanel-265-linux-x64 start                      # 后台启动面板
+./4YPanel-265-linux-x64 stop                       # 停止面板
+./4YPanel-265-linux-x64 restart                    # 重启面板
+./4YPanel-265-linux-x64 host 0.0.0.0 8080          # 同时修改监听地址与端口
+./4YPanel-265-linux-x64 port 8080                  # 将端口改为 8080
+./4YPanel-265-linux-x64 reset-password             # 自动生成随机密码重置管理员
+./4YPanel-265-linux-x64 reset-password 12345678    # 将管理员密码重置为 12345678
+./4YPanel-265-linux-x64 reset-2fa                  # 重置 2FA 密钥并输出二维码
+./4YPanel-265-linux-x64 disable-2fa                # 应急彻底关闭 2FA
 ```
 
 ### 🤝 贡献指南
@@ -243,19 +262,38 @@ This panel features dedicated GUI integrations for:
 > [!NOTE]
 > **Operating System Notice**: Pre-compiled releases and official testing currently only target **Linux** (x64 / ARM64). If you need to use this panel on other operating systems (e.g. Windows, macOS), please clone the repository, make minor adjustments for your target platform, and build or run directly from source.
 
-#### Method 1: Using Pre-built Executable (Recommended for Linux)
+#### Method 1: One-Click Install (Linux Only, Recommended)
 
-1. Download the executable for your Linux architecture from the [Releases](https://github.com/4YStudio/4YPanel/releases) page (`4ypanel-linux-x64` or `4ypanel-linux-arm64`)
+Copy and paste the following command into a Linux terminal (Linux only; automatically detects `amd64` / `arm64`):
+
+```bash
+curl -fsSL https://4ystudio.github.io/4YPanel/install.sh | bash
+```
+
+The script will automatically:
+
+1. Create a `4YPanel` folder in the current working directory;
+2. Detect your system architecture (`amd64` / `arm64`);
+3. Test direct GitHub access and multiple GitHub proxy routes, then pick a working and fast route;
+4. Download the latest stable panel executable to `./4YPanel/4YPanel`;
+5. Run `chmod +x` as the current user to make it executable;
+6. Ask whether to start the panel immediately: enter `y` to launch it, or press Enter / enter anything else to exit the script.
+
+> After installation, run `./4YPanel start` inside the `4YPanel` folder to start the panel anytime. Re-running the install command updates only the executable and preserves existing `data/`, `instances/`, and other files.
+
+#### Method 2: Manually Download Pre-built Executable (Linux)
+
+1. Download the executable for your Linux architecture from the [Releases](https://github.com/4YStudio/4YPanel/releases) page (e.g. `4YPanel-265-linux-x64` or `4YPanel-265-linux-arm64`)
 2. Place it in an empty directory (recommended)
 3. Grant execution permissions and run:
    ```bash
-   chmod +x 4ypanel-linux-x64
-   ./4ypanel-linux-x64 start
+   chmod +x 4YPanel-265-linux-x64
+   ./4YPanel-265-linux-x64 start
    ```
 4. Open your browser and visit `http://localhost:3000`
 5. Follow the setup wizard to install a Minecraft server or point it to your existing server jar
 
-#### Method 2: Run from Source & Self-Packaging (Other Operating Systems)
+#### Method 3: Run from Source & Self-Packaging (Other Operating Systems)
 
 If you wish to run from source code or adapt for other operating systems (requires Node.js 18+):
 
@@ -293,15 +331,15 @@ npm run build
 **Examples:**
 
 ```bash
-./4ypanel-linux-x64 start                      # Start panel in background
-./4ypanel-linux-x64 stop                       # Stop panel
-./4ypanel-linux-x64 restart                    # Restart panel
-./4ypanel-linux-x64 host 0.0.0.0 8080          # Change both listening address and port
-./4ypanel-linux-x64 port 8080                  # Change port to 8080
-./4ypanel-linux-x64 reset-password             # Reset admin password with a random secure password
-./4ypanel-linux-x64 reset-password 12345678    # Reset admin password to 12345678
-./4ypanel-linux-x64 reset-2fa                  # Reset 2FA key and print QR URI
-./4ypanel-linux-x64 disable-2fa                # Emergency disable 2FA
+./4YPanel-265-linux-x64 start                      # Start panel in background
+./4YPanel-265-linux-x64 stop                       # Stop panel
+./4YPanel-265-linux-x64 restart                    # Restart panel
+./4YPanel-265-linux-x64 host 0.0.0.0 8080          # Change both listening address and port
+./4YPanel-265-linux-x64 port 8080                  # Change port to 8080
+./4YPanel-265-linux-x64 reset-password             # Reset admin password with a random secure password
+./4YPanel-265-linux-x64 reset-password 12345678    # Reset admin password to 12345678
+./4YPanel-265-linux-x64 reset-2fa                  # Reset 2FA key and print QR URI
+./4YPanel-265-linux-x64 disable-2fa                # Emergency disable 2FA
 ```
 
 ### 🤝 Contributing

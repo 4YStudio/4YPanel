@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    <link rel="stylesheet" href="css/landing.css?v=2.6.0">
+    <link rel="stylesheet" href="css/landing.css?v=2.6.5">
 </head>
     <!-- 移动端全屏半透明遮罩 -->
     <div class="nav-backdrop" id="navBackdrop"></div>
@@ -28,7 +28,7 @@
                 </div>
                 <div class="nav-brand-group">
                     <span class="nav-brand-text">4YPanel</span>
-                    <span class="nav-brand-badge">v2.6.3</span>
+                    <span class="nav-brand-badge">v2.6.5</span>
                 </div>
             </a>
             <div class="nav-links" id="navLinks">
@@ -397,7 +397,33 @@
             <div class="section-header">
                 <span class="section-tag">快速开始</span>
                 <h2 class="section-title">几分钟内点亮你的第一座面板</h2>
-                <p class="section-desc">提供单可执行二进制文件与源码部署两种方式，极速无痛上手</p>
+                <p class="section-desc">支持 Linux 一键安装、手动下载预编译可执行文件与源码部署，极速无痛上手</p>
+            </div>
+
+            <!-- Linux 一键安装 -->
+            <div class="oneclick-install">
+                <div class="oneclick-main">
+                    <div class="oneclick-icon">
+                        <i class="fa-brands fa-linux"></i>
+                    </div>
+                    <div class="oneclick-copy">
+                        <h3>Linux 一键安装 <span class="oneclick-badge">推荐</span></h3>
+                        <p>仅支持 Linux（amd64 / arm64）。复制下方命令到终端运行，脚本会自动在当前目录创建 <code>4YPanel</code> 文件夹，检测系统架构，测试网络环境并选择最快的 GitHub 代理，下载最新正式版面板程序，执行 <code>chmod +x</code> 后询问是否立即启动。</p>
+                    </div>
+                </div>
+                <div class="oneclick-command">
+                    <span class="oneclick-prompt">$</span>
+                    <code id="oneClickInstall">curl -fsSL https://4ystudio.github.io/4YPanel/install.sh | bash</code>
+                    <button class="copy-btn oneclick-copy-btn" data-copy-target="#oneClickInstall" title="复制安装命令">
+                        <i class="fa-regular fa-copy"></i><span>复制命令</span>
+                    </button>
+                </div>
+                <div class="oneclick-meta">
+                    <span><i class="fa-solid fa-terminal"></i> 自动识别 amd64 / arm64</span>
+                    <span><i class="fa-solid fa-network-wired"></i> 自动优选 GitHub 代理</span>
+                    <span><i class="fa-solid fa-folder-plus"></i> 安装到 ./4YPanel</span>
+                    <span><i class="fa-solid fa-circle-play"></i> 安装后询问是否启动</span>
+                </div>
             </div>
 
             <!-- 三步走步骤卡片 -->
@@ -405,7 +431,7 @@
                 <div class="step-card">
                     <div class="step-number">1</div>
                     <h3>下载 Releases</h3>
-                    <p>从 GitHub Releases 下载适用于 Linux、Windows 或 macOS 的单一运行程序</p>
+                    <p>也可以从 GitHub Releases 手动下载适用于 Linux（amd64 / arm64）的单一可执行文件</p>
                     <a href="https://github.com/4YStudio/4YPanel/releases" target="_blank" class="step-link">
                         前往 Releases <i class="fa-solid fa-arrow-right"></i>
                     </a>
@@ -418,7 +444,7 @@
                     <h3>赋予权限并运行</h3>
                     <p>在目标目录下执行启动命令，可加入 <code>--no-cluster</code> 开启极轻量单进程模式</p>
                     <div class="terminal-snippet">
-                        <span id="cmdStart">./4YPanel-linux-x64 start</span>
+                        <span id="cmdStart">./4YPanel-265-linux-x64 start</span>
                         <button class="copy-btn" data-copy-target="#cmdStart" title="复制代码">
                             <i class="fa-regular fa-copy"></i>
                         </button>
@@ -477,15 +503,15 @@ npm run start</code></pre>
                     </div>
                     <div class="terminal-body">
                         <pre><code id="cliOptions"><span class="c-comment"># 低配 VPS 轻量单进程启动 (立省 45MB 底噪内存)</span>
-./4YPanel-linux-x64 start --no-cluster
+./4YPanel-265-linux-x64 start --no-cluster
 
 <span class="c-comment"># 修改监听地址与端口</span>
-./4YPanel-linux-x64 host 0.0.0.0 3000
+./4YPanel-265-linux-x64 host 0.0.0.0 3000
 
 <span class="c-comment"># 重启面板 / 停止服务 / 重置 2FA 密钥</span>
-./4YPanel-linux-x64 restart
-./4YPanel-linux-x64 stop
-./4YPanel-linux-x64 reset</code></pre>
+./4YPanel-265-linux-x64 restart
+./4YPanel-265-linux-x64 stop
+./4YPanel-265-linux-x64 reset</code></pre>
                     </div>
                 </div>
             </div>
@@ -614,6 +640,6 @@ npm run start</code></pre>
         </div>
     </footer>
 
-    <script src="js/landing.js?v=2.6.0"></script>
+    <script src="js/landing.js?v=2.6.5"></script>
 </body>
 </html>

@@ -211,11 +211,11 @@
             "zh": "单人快速跳过夜晚",
             "en": "Fast Sleep"
         },
-        "version": "2.5.0",
+        "version": "2.5.1",
         "author": "4YStudio",
         "description": {
-            "zh": "极速零轮询原生事件驱动，彻底告别抽搐抖动与控制台刷屏。玩家躺床上或输入指令即可触发高沉浸式跳夜仪式：全服富文本可点击按钮、ActionBar 进度倒计时与钟声、熬夜否决机制、群星流转日出动效与清晨活力增益。",
-            "en": "Zero-polling native event-driven night skip. Features clickable chat buttons, starry time-lapse dawn animation, global ActionBar countdown, veto/nosleep mechanism, and morning buffs."
+            "zh": "极速零轮询原生事件驱动，彻底告别抽搐抖动与控制台刷屏。玩家躺床上或输入指令即可触发高沉浸式跳夜仪式：全服富文本可点击按钮、ActionBar 进度倒计时与钟声、熬夜否决机制、群星流转日出动效与清晨活力增益。（已适配 Minecraft 26.x 新版数据包与日志格式）",
+            "en": "Zero-polling native event-driven night skip. Features clickable chat buttons, starry time-lapse dawn animation, global ActionBar countdown, veto/nosleep mechanism, and morning buffs. (Compatible with Minecraft 26.x datapack and log formats)"
         },
         "category": "interactive",
         "icon": "fa-bed",
@@ -292,7 +292,7 @@
                 "description": "允许玩家在聊天栏发送 !sleep、睡觉、!nosleep、熬夜 等自然语言指令"
             }
         },
-        "fileSize": 10243,
+        "fileSize": 10704,
         "downloadUrl": "./scrolls_shop/fast-sleep.zip"
     },
     {

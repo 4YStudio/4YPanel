@@ -2,6 +2,7 @@ const fs = require('fs-extra');
 const path = require('path');
 const { exec } = require('child_process');
 const EventEmitter = require('events');
+const { adaptCommand, normalizeMinecraftLogLine, getServerVersion } = require('./mc-compat.js');
 
 const DEFAULT_PLUGINS_DIR = path.join(__dirname, 'plugins');
 
@@ -865,8 +866,9 @@ class PluginLoader {
 
     notifyLogHandlers(instanceId, msg) {
         if (!this._logHandlers || !this._logHandlers.length) return;
+        const normalized = normalizeMinecraftLogLine(msg);
         for (const { handler } of this._logHandlers) {
-            try { handler(instanceId, msg); } catch (e) { /* ignore */ }
+            try { handler(instanceId, normalized); } catch (e) { /* ignore */ }
         }
     }
 
@@ -1725,8 +1727,11 @@ class PluginLoader {
                 const iid = instanceId || self.getActiveInstanceId();
                 const state = self.options.instancesState ? (self.options.instancesState.get ? self.options.instancesState.get(iid) : self.options.instancesState[iid]) : null;
                 if (!state || !state.process) return false;
-                state.process.stdin.write(command + '\n');
-                if (self.options.appendLog) self.options.appendLog(iid, `> ${command}\n`);
+                const instDir = self.options.INSTANCES_DIR ? path.join(self.options.INSTANCES_DIR, iid) : null;
+                const mcVersion = getServerVersion(instDir, state);
+                const adapted = adaptCommand(command, mcVersion);
+                state.process.stdin.write(adapted + '\n');
+                if (self.options.appendLog) self.options.appendLog(iid, `> ${adapted}\n`);
                 return true;
             },
 

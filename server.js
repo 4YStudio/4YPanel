@@ -26,6 +26,7 @@ const AdmZip = require('adm-zip');
 const { pipeline } = require('node:stream/promises');
 const { Transform } = require('stream');
 const PluginLoader = require('./plugin-loader');
+const { adaptCommand, normalizeMinecraftLogLine, getServerVersion } = require('./mc-compat.js');
 const sharp = require('sharp');
 // 限制 sharp 底层 libvips C++ 原生缓存与并发线程数，避免占用 50MB+ 原生内存常驻
 try {
@@ -34,9 +35,9 @@ try {
 } catch (_) {}
 
 const pkgInfo = (() => {
-    try { return require('./package.json'); } catch (e) { return { version: '2.6.7' }; }
+    try { return require('./package.json'); } catch (e) { return { version: '2.6.8' }; }
 })();
-const APP_VERSION = pkgInfo.version || '2.6.7';
+const APP_VERSION = pkgInfo.version || '2.6.8';
 const STARTUP_TIME = Date.now();
 const APP_CODENAME = 'Universal Multi-Architecture Support';
 const MODRINTH_UA = `CloudSpeak/4YPanel/${APP_VERSION} (henvei@cloudspeak.com)`;
@@ -76,70 +77,168 @@ class NBTReader {
     }
 }
 
+function toNumberSafe(value, fallback = 0) {
+    if (typeof value === 'bigint') return Number(value);
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'string' && value.trim() !== '' && !isNaN(Number(value))) return Number(value);
+    return fallback;
+}
+
+function extractComponentText(value) {
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if ((trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('"')) && trimmed.length > 1) {
+            try {
+                const parsed = JSON.parse(trimmed);
+                return extractComponentText(parsed) ?? value;
+            } catch (_) { }
+        }
+        return value;
+    }
+    if (Array.isArray(value)) {
+        return value.map(v => extractComponentText(v)).filter(v => v !== null && v !== undefined).join('') || null;
+    }
+    if (typeof value === 'object') {
+        let out = '';
+        if (typeof value.text === 'string') out += value.text;
+        else if (typeof value.translate === 'string') out += value.translate;
+        else if (typeof value.contents === 'string') out += value.contents;
+        if (typeof value[''] === 'string') out += value[''];
+        if (Array.isArray(value.extra)) {
+            out += value.extra.map(v => extractComponentText(v) || '').join('');
+        }
+        return out || null;
+    }
+    return String(value);
+}
+
+function parseNbtItemStack(raw, fallbackSlot = 0) {
+    if (!raw || typeof raw !== 'object') return null;
+    // 兼容旧的 {type, value} 包装结构以及普通 compound
+    let tag = raw;
+    if (tag.value && typeof tag.value === 'object' && !Array.isArray(tag.value) && (tag.type !== undefined || tag.name !== undefined)) {
+        tag = tag.value;
+    }
+    if (!tag || typeof tag !== 'object') return null;
+
+    const id = tag.id || tag.Id || (tag.Item && (tag.Item.id || tag.Item.Id)) || (tag.item && tag.item.id);
+    if (!id || typeof id !== 'string') return null;
+    if (id === 'minecraft:air' || id === 'air') return null;
+
+    const rawSlot = tag.Slot !== undefined ? tag.Slot : (tag.slot !== undefined ? tag.slot : fallbackSlot);
+    const slot = toNumberSafe(rawSlot, fallbackSlot);
+    const count = toNumberSafe(tag.Count !== undefined ? tag.Count : (tag.count !== undefined ? tag.count : 1), 1);
+
+    // 1.20.5+ 使用 components（26.x 采用）；旧版本使用 tag
+    const components = (tag.components && typeof tag.components === 'object')
+        ? tag.components
+        : ((tag.Components && typeof tag.Components === 'object')
+            ? tag.Components
+            : ((tag.tag && typeof tag.tag === 'object') ? tag.tag : {}));
+
+    const damage = toNumberSafe(
+        tag.Damage !== undefined ? tag.Damage :
+            (components['minecraft:damage'] !== undefined ? components['minecraft:damage'] :
+                (components.damage !== undefined ? components.damage : 0)),
+        0
+    );
+
+    let displayName = null;
+    if (components.display && components.display.Name !== undefined) {
+        displayName = extractComponentText(components.display.Name);
+    }
+    const customName = components['minecraft:custom_name'] !== undefined ? components['minecraft:custom_name'] : components.custom_name;
+    if (customName !== undefined) {
+        displayName = extractComponentText(customName) || displayName;
+    }
+    if (!displayName) {
+        const itemName = components['minecraft:item_name'] !== undefined ? components['minecraft:item_name'] : components.item_name;
+        if (itemName !== undefined) displayName = extractComponentText(itemName);
+    }
+
+    const enchantments = [];
+    if (Array.isArray(components.Enchantments)) {
+        for (const e of components.Enchantments) {
+            if (!e || typeof e !== 'object') continue;
+            enchantments.push({
+                id: e.id || e.Id || '',
+                lvl: toNumberSafe(e.lvl !== undefined ? e.lvl : e.Level, 0)
+            });
+        }
+    }
+    const modernEnch = components['minecraft:enchantments'] !== undefined ? components['minecraft:enchantments'] : components.enchantments;
+    if (modernEnch && typeof modernEnch === 'object') {
+        const levels = modernEnch.levels !== undefined ? modernEnch.levels : modernEnch;
+        if (Array.isArray(levels)) {
+            for (const e of levels) {
+                if (!e || typeof e !== 'object') continue;
+                enchantments.push({
+                    id: e.id || e.enchantment || e['minecraft:enchantment'] || '',
+                    lvl: toNumberSafe(e.lvl !== undefined ? e.lvl : e.level, 0)
+                });
+            }
+        } else if (typeof levels === 'object') {
+            for (const [k, v] of Object.entries(levels)) {
+                if (typeof v === 'number' || typeof v === 'bigint') {
+                    enchantments.push({ id: k, lvl: toNumberSafe(v, 0) });
+                }
+            }
+        }
+    }
+
+    return { id, count, slot, damage, displayName, enchantments };
+}
+
 function parsePlayerInventory(buffer) {
     try {
         const nbt = new NBTReader(buffer).readTag().value;
-        if (!nbt) { console.log('[PlayerInventory] NBT root is null'); return null; }
-        // Check all top-level keys for debugging
-        const keys = Object.keys(nbt);
-        console.log('[PlayerInventory] Top-level NBT keys:', keys.join(', '));
-
-        let inventory = nbt.Inventory;
-        if (!inventory) { console.log('[PlayerInventory] No Inventory tag found'); return null; }
-        console.log('[PlayerInventory] Inventory type:', typeof inventory, Array.isArray(inventory) ? 'is array' : 'is not array',
-            inventory.type !== undefined ? `list type=${inventory.type}` : '',
-            inventory.value !== undefined ? `has .value (array=${Array.isArray(inventory.value)}, len=${inventory.value?.length})` : '');
-
-        // Handle both array and {type, value} structures
-        let items;
-        if (Array.isArray(inventory)) {
-            items = inventory;
-        } else if (inventory.value && Array.isArray(inventory.value)) {
-            items = inventory.value;
-        } else {
-            console.log('[PlayerInventory] Cannot find items array in Inventory');
+        if (!nbt || typeof nbt !== 'object') {
+            console.log('[PlayerInventory] NBT root is null');
             return null;
         }
 
-        console.log('[PlayerInventory] Found', items.length, 'inventory entries');
-        if (items.length > 0) {
-            console.log('[PlayerInventory] First item type:', typeof items[0], 'keys:', items[0] ? Object.keys(items[0]).join(',') : 'null');
-        }
+        // 1. 背包列表：兼容旧版 Inventory(Count/tag) 与 26.x Inventory(count/components)
+        const inventory = nbt.Inventory;
+        let items = [];
+        if (Array.isArray(inventory)) items = inventory;
+        else if (inventory && Array.isArray(inventory.value)) items = inventory.value;
 
         const result = [];
-        for (const item of items) {
+        const seenSlots = new Set();
+        for (let i = 0; i < items.length; i++) {
+            const item = parseNbtItemStack(items[i], i);
             if (!item) continue;
-            // item could be a plain object from compound parsing, or {type, value} from list parsing
-            const tag = (item.value && typeof item.value === 'object' && !Array.isArray(item.value)) ? item.value : item;
-            if (!tag || typeof tag !== 'object') continue;
-            const id = tag.id || 'minecraft:air';
-            if (id === 'minecraft:air') continue;
-            const count = tag.Count || 1;
-            // Slot 可能是 byte/int/bigint 类型, 确保返回数字
-            const rawSlot = tag.Slot !== undefined ? tag.Slot : -1;
-            const slot = typeof rawSlot === 'bigint' ? Number(rawSlot) : Number(rawSlot) || 0;
-            const damage = tag.Damage || 0;
-            const tagData = tag.tag || null;
-            let displayName = null;
-            let enchantments = [];
-            if (tagData) {
-                if (tagData.display && tagData.display.Name) displayName = tagData.display.Name;
-                if (tagData.Enchantments && Array.isArray(tagData.Enchantments)) {
-                    enchantments = tagData.Enchantments.map(e => ({
-                        id: e.id || '',
-                        lvl: e.lvl || 0
-                    }));
-                }
-            }
-            result.push({ id, count, slot, damage, displayName, enchantments });
+            // 同槽位只保留一条（部分版本装备同时出现在 Inventory 与 equipment）
+            if (seenSlots.has(item.slot)) continue;
+            seenSlots.add(item.slot);
+            result.push(item);
         }
-        // 调试: 打印装备槽和副手槽信息
-        const armorItems = result.filter(i => i.slot >= 100 && i.slot <= 103);
-        const offhandItem = result.find(i => i.slot === -106);
-        console.log('[PlayerInventory] Parsed', result.length, 'items');
-        console.log('[PlayerInventory] Armor slots:', armorItems.map(i => `slot=${i.slot}(type=${typeof i.slot}) id=${i.id}`));
-        console.log('[PlayerInventory] Offhand:', offhandItem ? `slot=${offhandItem.slot}(type=${typeof offhandItem.slot}) id=${offhandItem.id}` : 'empty');
-        console.log('[PlayerInventory] All slots:', result.map(i => `${i.slot}:${i.id}`).join(', '));
+
+        // 2. 26.x 装备栏：根标签 equipment: { head/chest/legs/feet/offhand/... }
+        // 对应面板历史约定的槽位：100 靴子、101 护腿、102 胸甲、103 头盔、-106 副手
+        const equipment = nbt.equipment || nbt.Equipment;
+        if (equipment && typeof equipment === 'object' && !Array.isArray(equipment)) {
+            const equipmentSlotMap = {
+                feet: 100, boots: 100,
+                legs: 101, leggings: 101,
+                chest: 102, chestplate: 102,
+                head: 103, helmet: 103,
+                offhand: -106,
+                body: 105
+            };
+            for (const [key, value] of Object.entries(equipment)) {
+                const slot = equipmentSlotMap[key] !== undefined ? equipmentSlotMap[key] : equipmentSlotMap[key.toLowerCase()];
+                if (slot === undefined || seenSlots.has(slot)) continue;
+                const item = parseNbtItemStack(value, slot);
+                if (!item) continue;
+                item.slot = slot;
+                seenSlots.add(slot);
+                result.push(item);
+            }
+        }
+
+        result.sort((a, b) => a.slot - b.slot);
         return result;
     } catch (e) {
         console.error('[PlayerInventory] Parse error:', e.message, e.stack);
@@ -1854,9 +1953,10 @@ if (!isSingleProcess && cluster.isPrimary) {
             fs.appendFile(path.join(instDir, 'panel.log'), msg, () => { });
         }
 
-        // Notify plugin system's log handlers
-        if (pluginLoader.notifyLogHandlers) pluginLoader.notifyLogHandlers(instanceId, msg);
-        if (scrollEngine) scrollEngine.handleConsoleLog(instanceId, msg);
+        // Notify plugin system's log handlers (正常化 26.x 的 System chat / 时间 / 规则输出，兼容旧正则)
+        const normalizedLog = normalizeMinecraftLogLine(msg);
+        if (pluginLoader.notifyLogHandlers) pluginLoader.notifyLogHandlers(instanceId, normalizedLog);
+        if (scrollEngine) scrollEngine.handleConsoleLog(instanceId, normalizedLog);
     };
 
 
@@ -6660,10 +6760,10 @@ threaded_server_support=false
 
             // Read player .dat file (支持 Vanilla, Bukkit, Paper 及 26.2+ 新版深层存储目录)
             const candidatePaths = [
-                path.join(instDir, levelName, 'playerdata', `${uuid}.dat`),
                 path.join(instDir, levelName, 'players', 'data', `${uuid}.dat`),
-                path.join(instDir, 'world', 'playerdata', `${uuid}.dat`),
-                path.join(instDir, 'world', 'players', 'data', `${uuid}.dat`)
+                path.join(instDir, 'world', 'players', 'data', `${uuid}.dat`),
+                path.join(instDir, levelName, 'playerdata', `${uuid}.dat`),
+                path.join(instDir, 'world', 'playerdata', `${uuid}.dat`)
             ];
             const playerDataPath = candidatePaths.find(p => fs.existsSync(p));
             if (!playerDataPath) {
@@ -7064,6 +7164,20 @@ threaded_server_support=false
                 const line = data.toString();
                 appendLog(instanceId, line);
 
+                // Early version detection before lifecycle events / scroll hooks run
+                if (instState.detectedVersion && instState.detectedVersion.mc === 'Unknown') {
+                    const earlyVanilla = line.match(/Starting minecraft server version\s+(\S+)/i);
+                    if (earlyVanilla) {
+                        instState.detectedVersion.mc = earlyVanilla[1];
+                    } else {
+                        const earlyLoader = line.match(/Loading Minecraft\s+(\S+)\s+with\s+(?:Fabric Loader|Forge|NeoForge)\s+(\S+)/i);
+                        if (earlyLoader) {
+                            instState.detectedVersion.mc = earlyLoader[1];
+                            instState.detectedVersion.loader = earlyLoader[2];
+                        }
+                    }
+                }
+
                 // Lifecycle state detection (Vanilla, Fabric, Forge, NeoForge, Paper, etc.)
                 if (instState.status === 'starting' && /(?:Done \([0-9.]+s\)!|Done in [0-9.]+|Done! For help|Timings Reset)/i.test(line)) {
                     instState.status = 'running';
@@ -7085,9 +7199,9 @@ threaded_server_support=false
                     if (!rawLine.trim()) continue;
 
                     // Strip log prefix (e.g. "[13:27:31] [Server thread/INFO]: ") and optional "[Not Secure] "
-                    const rawClean = rawLine
-                        .replace(/^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?(?:\[(?:Server thread|Async Chat Thread|INFO|minecraft\/MinecraftServer|[^\]]+)\]\s*)*:\s*/i, '')
-                        .replace(/^\[Not Secure\]\s*/i, '')
+                    const rawClean = normalizeMinecraftLogLine(rawLine
+                        .replace(/^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?(?:\[(?:Server thread|Async Chat Thread|INFO|minecraft\/MinecraftServer|[^\]]+)\]\s*)*:\s*/i, ''))
+                        .replace(/^\s*(?:\[Not Secure\]\s*)+/i, '')
                         .trim();
                     const cleanMsg = stripAnsiAndColors(rawClean).trim();
 
@@ -7373,8 +7487,10 @@ threaded_server_support=false
             let cmd = (req.body.command || '').trim();
             if (cmd.startsWith('/')) cmd = cmd.substring(1).trim();
             if (cmd) {
-                req.instState.process.stdin.write(cmd + '\n');
-                appendLog(req.instanceId, `> ${cmd}\n`);
+                const mcVersion = getServerVersion(req.instDir, req.instState);
+                const adapted = adaptCommand(cmd, mcVersion);
+                req.instState.process.stdin.write(adapted + '\n');
+                appendLog(req.instanceId, `> ${adapted}\n`);
             }
         }
         res.json({ success: true });

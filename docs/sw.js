@@ -2,7 +2,7 @@
  * 4YPanel - Service Worker
  * 使用 "network first" 策略确保用户总是看到最新的商店内容
  */
-const CACHE_NAME = '4ypanel-landing-v2.6.7';
+const CACHE_NAME = '4ypanel-landing-v2.6.8';
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();

@@ -1,5 +1,46 @@
 # 4YPanel 更新日志
 
+## [2.6.8] - 2026-12-21
+
+### 🧩 Minecraft 26.4 / 26.x 全面兼容修复
+
+- **新增 Minecraft 26.x 版本兼容层（`mc-compat.js`）**：
+  - 自动识别实例版本（`server-version.json` 与启动日志），针对 26.x 命令语法变化统一做兼容转换；
+  - **`/gamerule` 规则名映射**：将旧版 camelCase 自动映射为 26.x snake_case（如 `sendCommandFeedback` → `send_command_feedback`、`keepInventory` → `keep_inventory`、`playersSleepingPercentage` → `players_sleeping_percentage`），并覆盖新规则/拆分规则（`doDaylightCycle` → `advance_time`、`doWeatherCycle` → `advance_weather`、`doMobSpawning` → `spawn_mobs`、`doImmediateRespawn` → `immediate_respawn`、`doTileDrops` → `block_drops`、`doMobLoot` → `mob_drops`、`announceAdvancements` → `show_advancement_messages`、`disableElytraMovementCheck` 等反向布尔规则），`doFireTick false/true` 映射为 `fire_spread_radius_around_player 0/128`；
+  - **`/time query daytime`** 自动转换为 26.x 的 `/time query minecraft:day`；
+  - 旧版本实例仍保持原命令不变，并支持将新规则名反向映射回旧版 camelCase；
+  - 面板控制台、卷轴引擎与插件 API 下发命令全部接入兼容层。
+
+- **控制台日志格式兼容与事件恢复**：
+  - 统一归一化 26.x 的 `System chat:` 通道前缀、ANSI 颜色码与 Minecraft 颜色字符；
+  - 将 26.x 输出 `Timeline minecraft:day is at N tick(s)` 归一化为旧版 `The time is N`，`Game rule ...` 归一化为旧版 `Gamerule ...`，`Test passed. Count: N` 归一化为 `Test passed`；
+  - 修复 26.x 下玩家加入/离开游戏日志因 `System chat:` 前缀导致在线玩家列表、进出服事件、Webhook、插件与卷轴事件失效的问题；
+  - 修复卷轴引擎 `onDeath` 事件未传入 `deathReason` / `raw` 的问题，并扩展死亡消息匹配范围；
+  - 卷轴引擎现在按行处理多行日志，聊天与死亡事件解析更准确，避免聊天内容误触发死亡事件。
+
+- **玩家数据（26.x 新存储结构与物品 NBT）兼容**：
+  - 玩家数据读取优先支持 `world/players/data/<uuid>.dat` 与 `world/players/data` 目录（兼容旧版 `world/playerdata`）；
+  - 重写玩家背包解析：兼容 26.x 新版 `Inventory` 的 `count` / `components`（自定义名称、附魔、damage）字段，以及根标签 `equipment`（head/chest/legs/feet/offhand）装备栏；同时继续兼容旧版 `Count` / `tag` NBT 结构；
+  - 修复 26.x 下玩家背包 API 与地图插件玩家列表数据读取。
+
+- **地图插件（mc-panel-plugin-map v1.3.2）26.x 区块与目录适配**：
+  - 适配 26.x 区块 NBT 的小写 `status` 字段；
+  - 适配 26.x 方块调色板格式（字符串与 `{"": "..."}` / `{id, properties}` 对象），修复 26.x 地图渲染结果全透明的问题；
+  - 支持自动发现 `world/dimensions/<namespace>/<dimension>/region` 嵌套维度目录；
+  - 玩家数据目录优先读取 `players/data`；
+  - 地图渲染缓存增加版本标识，升级后自动失效旧缓存并重新渲染；
+  - 更新插件商店 `mc-panel-plugin-map.zip` 与 `plugins.json`。
+
+- **卷轴 `fast-sleep` v2.5.1 适配 26.x 数据包规范**：
+  - 自动同时部署单数目录（`advancement/`、`function/`，1.21+/26.x）与复数目录（`advancements/`、`functions/`，1.20.x 及更早）；
+  - `pack.mcmeta` 增加 26.x 强制要求的 `min_format` / `max_format` 字段并对齐 `supported_formats` 范围，消除数据包元数据警告并确保入睡进度成功加载；
+  - 日志解析兼容 `Timeline minecraft:day is at ...` 新时间查询输出；
+  - 更新卷轴商店 `fast-sleep.zip` 与 `scrolls.json`，并同步本地已安装副本。
+
+- **构建与版本**：
+  - `build.js` 打包清单加入 `mc-compat.js`，保证 caxa 独立可执行文件包含兼容层；
+  - 版本号由 `2.6.7` 提升至 `2.6.8`，同步更新 `package.json`、`package-lock.json`、`public/index.html`、`docs/index.html`、`docs/sw.js` 与 `server.js` 回退版本号。
+
 ## [2.6.7] - 2026-12-20
 
 ### 🌐 全服务端类型国内镜像下载适配与安装离线化

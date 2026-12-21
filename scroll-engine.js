@@ -13,6 +13,7 @@ const path = require('path');
 const AdmZip = require('adm-zip');
 const multer = require('multer');
 const axios = require('axios');
+const { adaptCommand, normalizeMinecraftLogLine, getServerVersion } = require('./mc-compat.js');
 
 /**
  * 卷轴系统实例级默认设置
@@ -40,6 +41,7 @@ class ScrollEngine {
         this.getActiveInstanceId = options.getActiveInstanceId || (() => 'default');
         this.appendLog = options.appendLog || null;
         this.io = options.io || null;
+        this.getMcVersion = options.getServerVersion || ((iid, state) => getServerVersion(this.resolveInstanceDir(iid), state));
 
         // 临时上传目录
         this.tmpUploadDir = path.join(this.projectRoot, 'data', 'tmp_uploads');
@@ -730,8 +732,10 @@ class ScrollEngine {
         const state = this.instancesState ? (this.instancesState.get ? this.instancesState.get(iid) : this.instancesState[iid]) : null;
         if (!state || !state.process) return false;
         try {
-            state.process.stdin.write(command + '\n');
-            if (this.appendLog) this.appendLog(iid, `> [卷轴] ${command}\n`);
+            const mcVersion = this.getMcVersion(iid, state);
+            const adapted = adaptCommand(command, mcVersion);
+            state.process.stdin.write(adapted + '\n');
+            if (this.appendLog) this.appendLog(iid, `> [卷轴] ${adapted}\n`);
             return true;
         } catch (e) {
             return false;
@@ -746,40 +750,54 @@ class ScrollEngine {
         const holder = this.instanceHolders.get(instanceId);
         if (!holder) return;
 
+        // 统一日志格式：去除 26.x 的 System chat 通道、ANSI 颜色并归一化 time/gamerule 输出
+        const normalizedLog = normalizeMinecraftLogLine(logLine);
+
         // 1. 触发该实例的通用 onLog（同时提供 line 和 raw 字段以最大化兼容第三方脚本）
         for (const handler of holder.eventListeners.log) {
-            try { handler({ instanceId, line: logLine, raw: logLine }); } catch (e) {}
+            try { handler({ instanceId, line: normalizedLog, raw: normalizedLog }); } catch (e) {}
         }
+
+        const lines = normalizedLog.split(/\r?\n/).map(l => l.trimEnd()).filter(Boolean);
+        const extractBody = (line) => {
+            // 去掉形如 "[13:00:00] [Server thread/INFO]: " 的日志前缀，保留消息正文
+            let body = line.replace(/^.*?\]:\s*/, '');
+            body = body.replace(/^\[Not Secure\]\s*/i, '').trim();
+            return body;
+        };
 
         // 2. 匹配玩家聊天消息: <Player> message 或 [Chat] <Player> message
-        const chatMatch = logLine.match(/(?:<|\[Chat\]\s*<)\s*([a-zA-Z0-9_.-]+)\s*>\s*(.*)/);
-        if (chatMatch) {
-            const player = chatMatch[1];
-            const message = chatMatch[2].trim();
-            for (const handler of holder.eventListeners.chat) {
-                try { handler({ instanceId, player, message }); } catch (e) {}
-            }
-        }
+        // 3. 匹配死亡消息（包含原版英文字符串、新版格式及主流核心汉化日志）
+        for (const line of lines) {
+            const body = extractBody(line);
 
-        // 3. 匹配死亡消息（包含原版英文字符串及主流核心汉化日志）
-        const deathPatterns = [
-            /:\s+([a-zA-Z0-9_.-]+)\swas\sslain\sby\s(.*)/i,
-            /:\s+([a-zA-Z0-9_.-]+)\sfell\sfrom\sa\shigh\splace/i,
-            /:\s+([a-zA-Z0-9_.-]+)\sdrowned/i,
-            /:\s+([a-zA-Z0-9_.-]+)\sburned\sto\sdeath/i,
-            /:\s+([a-zA-Z0-9_.-]+)\swas\sshot\sby\s(.*)/i,
-            /:\s+([a-zA-Z0-9_.-]+)\swas\sblown\sup\sby\s(.*)/i,
-            /:\s+([a-zA-Z0-9_.-]+)\ssuffocated\sin\sa\swall/i,
-            /:\s+([a-zA-Z0-9_.-]+)\s+(?:被|摔死|溺死|烧死|被射杀|被炸死|在墙里窒息)/
-        ];
-        for (const pat of deathPatterns) {
-            const m = logLine.match(pat);
-            if (m) {
-                const player = m[1];
-                for (const handler of holder.eventListeners.death) {
-                    try { handler({ instanceId, player, reason: logLine.trim() }); } catch (e) {}
+            const chatMatch = line.match(/(?:<|\[Chat\]\s*<)\s*([a-zA-Z0-9_.-]+)\s*>\s*(.*)/);
+            if (chatMatch) {
+                const player = chatMatch[1];
+                const message = chatMatch[2].trim();
+                for (const handler of holder.eventListeners.chat) {
+                    try { handler({ instanceId, player, message, raw: line }); } catch (e) {}
                 }
-                break;
+                continue; // 聊天内容不参与死亡判定，避免玩家在聊天中伪造死亡消息
+            }
+
+            let player = null;
+            let deathReason = null;
+            const deathMatch = body.match(/^([a-zA-Z0-9_.-]+)\s+((?:was\s+|died\b|fell\s+|blew\s+up\b|burned\s+to\s+death\b|drowned\b|suffocated\b|starved\s+to\s+death\b|froze\s+to\s+death\b|hit\s+the\s+ground\b|experienced\s+kinetic\b|walked\s+into\b|tried\s+to\s+swim\b|discovered\s+the\s+floor\b|withered\b|succumbed\b).*)$/i);
+            if (deathMatch) {
+                player = deathMatch[1];
+                deathReason = deathMatch[2].trim();
+            } else {
+                const cnDeath = body.match(/^([a-zA-Z0-9_.-]+)\s+((?:被|摔死|溺死|烧死|被射杀|被炸死|在墙里窒息|从高处摔落|饿死|冻死|窒息).*)$/);
+                if (cnDeath) {
+                    player = cnDeath[1];
+                    deathReason = cnDeath[2].trim();
+                }
+            }
+            if (player) {
+                for (const handler of holder.eventListeners.death) {
+                    try { handler({ instanceId, player, deathReason, reason: line.trim(), raw: line }); } catch (e) {}
+                }
             }
         }
     }

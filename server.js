@@ -34,9 +34,9 @@ try {
 } catch (_) {}
 
 const pkgInfo = (() => {
-    try { return require('./package.json'); } catch (e) { return { version: '2.6.6' }; }
+    try { return require('./package.json'); } catch (e) { return { version: '2.6.7' }; }
 })();
-const APP_VERSION = pkgInfo.version || '2.6.6';
+const APP_VERSION = pkgInfo.version || '2.6.7';
 const STARTUP_TIME = Date.now();
 const APP_CODENAME = 'Universal Multi-Architecture Support';
 const MODRINTH_UA = `CloudSpeak/4YPanel/${APP_VERSION} (henvei@cloudspeak.com)`;
@@ -778,6 +778,158 @@ function applyGithubProxy(url) {
         return proxy + url;
     }
     return url;
+}
+
+// ==================== 国内镜像加速 / 下载校验辅助 ====================
+const BMCLAPI_DOWNLOAD_BASE = 'https://bmclapi2.bangbang93.com';
+const ALIYUN_MAVEN_BASE = 'https://maven.aliyun.com/repository/public';
+
+// 参考 Axolotl 的镜像路由策略，将官方资源地址映射到 BMCLAPI / 清华等国内可达镜像
+function getMinecraftMirrorUrl(originalUrl) {
+    if (!originalUrl || typeof originalUrl !== 'string') return null;
+    try {
+        const u = new URL(originalUrl);
+        const host = u.hostname.toLowerCase();
+        const pathAndQuery = u.pathname + u.search;
+        switch (host) {
+            case 'piston-meta.mojang.com':
+            case 'launchermeta.mojang.com':
+            case 'launcher.mojang.com':
+            case 'piston-data.mojang.com':
+                return `${BMCLAPI_DOWNLOAD_BASE}${pathAndQuery}`;
+            case 'resources.download.minecraft.net':
+                return `${BMCLAPI_DOWNLOAD_BASE}/assets${pathAndQuery}`;
+            case 'libraries.minecraft.net':
+                return `${BMCLAPI_DOWNLOAD_BASE}/maven${pathAndQuery}`;
+            case 'maven.fabricmc.net':
+                return `${BMCLAPI_DOWNLOAD_BASE}/maven${pathAndQuery}`;
+            case 'meta.fabricmc.net':
+                return `${BMCLAPI_DOWNLOAD_BASE}/fabric-meta${pathAndQuery}`;
+            case 'maven.minecraftforge.net':
+                return `${BMCLAPI_DOWNLOAD_BASE}/maven${pathAndQuery}`;
+            case 'files.minecraftforge.net':
+                return u.pathname.startsWith('/maven/') ? `${BMCLAPI_DOWNLOAD_BASE}${pathAndQuery}` : null;
+            case 'maven.neoforged.net':
+                if (u.pathname.startsWith('/releases/')) {
+                    return `${BMCLAPI_DOWNLOAD_BASE}/maven/${u.pathname.slice('/releases/'.length)}${u.search}`;
+                }
+                return null;
+            case 'repo.maven.apache.org':
+            case 'repo1.maven.org':
+                if (u.pathname.startsWith('/maven2/')) {
+                    return `${ALIYUN_MAVEN_BASE}/${u.pathname.slice('/maven2/'.length)}${u.search}`;
+                }
+                return null;
+            default:
+                return null;
+        }
+    } catch (_) {
+        return null;
+    }
+}
+
+function getDownloadCandidateUrls(url, extraUrls = []) {
+    const list = [];
+    const add = (item) => {
+        if (typeof item === 'string' && item && !list.includes(item)) list.push(item);
+    };
+    add(url);
+    add(getMinecraftMirrorUrl(url));
+    for (const u of extraUrls || []) add(u);
+    return list;
+}
+
+function sha1File(filePath) {
+    return new Promise((resolve, reject) => {
+        const hash = crypto.createHash('sha1');
+        const stream = fs.createReadStream(filePath);
+        stream.on('data', chunk => hash.update(chunk));
+        stream.on('error', reject);
+        stream.on('end', () => resolve(hash.digest('hex')));
+    });
+}
+
+async function isDownloadedFileValid(filePath, sha1 = null, size = null) {
+    try {
+        if (!fs.existsSync(filePath)) return false;
+        const stat = await fs.promises.stat(filePath);
+        if (!stat.isFile() || stat.size === 0) return false;
+        if (typeof size === 'number' && size > 0 && stat.size !== size) return false;
+        if (sha1) {
+            const actual = await sha1File(filePath);
+            return actual.toLowerCase() === String(sha1).toLowerCase();
+        }
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function mavenCoordinateToPath(coordinate) {
+    if (typeof coordinate !== 'string') return null;
+    const parts = coordinate.trim().split(':');
+    if (parts.length < 3 || parts.length > 4) return null;
+    let extension = 'jar';
+    const lastIndex = parts.length - 1;
+    const atIndex = parts[lastIndex].indexOf('@');
+    if (atIndex >= 0) {
+        extension = parts[lastIndex].slice(atIndex + 1) || 'jar';
+        parts[lastIndex] = parts[lastIndex].slice(0, atIndex);
+    }
+    const [group, artifact, version, classifier] = parts;
+    if (!group || !artifact || !version) return null;
+    if ([group, artifact, version, classifier].some(v => v && (v.includes('/') || v.includes('\\') || v.includes('..')))) {
+        return null;
+    }
+    const fileName = `${artifact}-${version}${classifier ? '-' + classifier : ''}.${extension}`;
+    return `${group.split('.').join('/')}/${artifact}/${version}/${fileName}`;
+}
+
+function readJarMainClass(jarPath) {
+    try {
+        const zip = new AdmZip(jarPath);
+        const entry = zip.getEntry('META-INF/MANIFEST.MF');
+        if (!entry) return null;
+        const text = zip.readAsText(entry).replace(/\r?\n\s+/g, '');
+        const match = text.match(/^Main-Class:\s*(.+)$/mi);
+        return match ? match[1].trim() : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+function foldManifestHeader(name, value) {
+    const raw = `${name}: ${value}`;
+    const bytes = Buffer.from(raw, 'utf8');
+    const lines = [];
+    let offset = 0;
+    let first = true;
+    while (offset < bytes.length) {
+        const maxChunk = first ? 70 : 69;
+        let end = Math.min(bytes.length, offset + maxChunk);
+        while (end > offset && end < bytes.length && (bytes[end] & 0xC0) === 0x80) end--;
+        const chunk = bytes.slice(offset, end).toString('utf8');
+        lines.push((first ? '' : ' ') + chunk);
+        offset = end;
+        first = false;
+    }
+    return lines.join('\r\n');
+}
+
+function writeFabricLaunchJar(launchJarPath, loaderMainClass, launchMainClass, classPathEntries) {
+    if (!loaderMainClass || /[\r\n]/.test(loaderMainClass)) throw new Error('无效的 Fabric 启动类名');
+    if (!launchMainClass || /[\r\n]/.test(launchMainClass)) throw new Error('无效的 Fabric 服务端主类名');
+    const classPath = classPathEntries.map(p => encodeURI(p).replace(/ /g, '%20')).join(' ');
+    const manifest = [
+        foldManifestHeader('Manifest-Version', '1.0'),
+        foldManifestHeader('Main-Class', loaderMainClass),
+        foldManifestHeader('Class-Path', classPath)
+    ].join('\r\n') + '\r\n\r\n';
+    fs.ensureDirSync(path.dirname(launchJarPath));
+    const zip = new AdmZip();
+    zip.addFile('META-INF/MANIFEST.MF', Buffer.from(manifest, 'utf8'));
+    zip.addFile('fabric-server-launch.properties', Buffer.from(`launch.mainClass=${launchMainClass}\n`, 'utf8'));
+    zip.writeZip(launchJarPath);
 }
 
 // 迁移逻辑: mc_server -> instances/default
@@ -3296,11 +3448,67 @@ threaded_server_support=false
 
     // --- 5. Setup & Installation Helper ---
 
+    // 同时请求主地址与镜像地址（如 Mojang 官方 + BMCLAPI），采用最先返回的流并取消其余请求
+    const requestFirstDownloadResponse = (urls, headers = {}) => new Promise((resolve, reject) => {
+        if (!urls.length) {
+            reject(new Error('没有可用的下载地址'));
+            return;
+        }
+        const cancelSources = [];
+        let remaining = urls.length;
+        let settled = false;
+        let lastError = null;
+        const cancelOthers = (winnerIdx) => {
+            cancelSources.forEach((source, idx) => {
+                if (idx !== winnerIdx) {
+                    try { source.cancel('mirror-race-loser'); } catch (_) {}
+                }
+            });
+        };
+        urls.forEach((candidateUrl, idx) => {
+            const source = axios.CancelToken.source();
+            cancelSources.push(source);
+            axios({
+                url: candidateUrl,
+                method: 'GET',
+                responseType: 'stream',
+                headers: { ...headers, 'Accept-Encoding': 'identity' },
+                timeout: 30000,
+                cancelToken: source.token
+            }).then(resp => {
+                if (settled) {
+                    try { resp.data.destroy(); } catch (_) {}
+                    return;
+                }
+                settled = true;
+                cancelOthers(idx);
+                resolve({ response: resp, url: candidateUrl });
+            }).catch(err => {
+                lastError = err;
+                remaining--;
+                if (!settled && remaining === 0) {
+                    settled = true;
+                    reject(lastError);
+                }
+            });
+        });
+    });
+
     const downloadWithProgress = async (instanceId, url, targetPath, options = {}) => {
-        const { stepText = '正在下载文件...', headers = {}, weightPercent = [10, 90] } = options;
+        const {
+            stepText = '正在下载文件...',
+            headers = {},
+            weightPercent = [10, 90],
+            fallbackUrls = [],
+            sha1 = null,
+            size = null,
+            retries = 3
+        } = options;
         const [startPercent, endPercent] = weightPercent;
         const fileName = path.basename(targetPath);
-        const maxAttempts = Math.max(1, options.retries || 3);
+        const maxAttempts = Math.max(1, retries);
+        const expectedSize = typeof size === 'number' && size > 0 ? size : null;
+        const candidateUrls = getDownloadCandidateUrls(url, fallbackUrls);
         let lastError = null;
 
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -3311,22 +3519,18 @@ threaded_server_support=false
                 stepText: attemptStepText,
                 fileName,
                 processedSize: 0,
-                totalSize: 0,
+                totalSize: expectedSize || 0,
                 speed: 0,
                 percent: startPercent,
                 error: null
             });
 
             try {
-                const response = await axios({
-                    url,
-                    method: 'GET',
-                    responseType: 'stream',
-                    headers,
-                    timeout: 45000
-                });
+                const { response, url: usedUrl } = await requestFirstDownloadResponse(candidateUrls, headers);
+                console.log(`[Download] ${fileName} via ${usedUrl}`);
 
-                const totalSize = parseInt(response.headers['content-length'] || 0, 10);
+                const headerSize = parseInt(response.headers['content-length'] || 0, 10);
+                const totalSize = headerSize || expectedSize || 0;
                 let processedSize = 0;
                 let lastTime = Date.now();
                 let lastBytes = 0;
@@ -3352,7 +3556,7 @@ threaded_server_support=false
                             lastTime = now;
                             lastBytes = processedSize;
 
-                            const downloadRatio = totalSize > 0 ? (processedSize / totalSize) : 0;
+                            const downloadRatio = totalSize > 0 ? Math.min(1, processedSize / totalSize) : 0;
                             const percent = Math.min(endPercent, Math.round(startPercent + downloadRatio * (endPercent - startPercent)));
 
                             updateSetupProgress(instanceId, {
@@ -3382,7 +3586,7 @@ threaded_server_support=false
                         updateSetupProgress(instanceId, {
                             isInstalling: true,
                             step: 'downloading',
-                            stepText: '下载完成，正在写入配置...',
+                            stepText: '下载完成，正在校验文件...',
                             fileName,
                             processedSize: totalSize > 0 ? totalSize : processedSize,
                             totalSize: totalSize > 0 ? totalSize : processedSize,
@@ -3395,6 +3599,15 @@ threaded_server_support=false
                     response.data.pipe(writer);
                 });
 
+                if (expectedSize && processedSize !== expectedSize) {
+                    throw new Error(`文件大小校验失败（期望 ${expectedSize} 字节，实际 ${processedSize} 字节）`);
+                }
+                if (sha1) {
+                    const actualSha1 = await sha1File(targetPath);
+                    if (actualSha1.toLowerCase() !== String(sha1).toLowerCase()) {
+                        throw new Error(`文件校验失败（SHA1 不匹配：${actualSha1}）`);
+                    }
+                }
                 return;
             } catch (err) {
                 lastError = err;
@@ -3409,7 +3622,7 @@ threaded_server_support=false
                         step: 'downloading',
                         stepText: `${stepText}（网络波动，即将重试 ${attempt}/${maxAttempts - 1}）`,
                         processedSize: 0,
-                        totalSize: 0,
+                        totalSize: expectedSize || 0,
                         speed: 0,
                         percent: startPercent,
                         error: null
@@ -3478,7 +3691,8 @@ threaded_server_support=false
     ];
     let fabricMetaPreferredHost = 0;
     const fabricMetaCache = new Map();
-    const fetchFabricMetaJson = async (endpointPath, cacheKey, ttlMs = 10 * 60 * 1000) => {
+    const fetchFabricMetaJson = async (endpointPath, cacheKey, ttlMs = 10 * 60 * 1000, validator = Array.isArray) => {
+        const isValid = typeof validator === 'function' ? validator : Array.isArray;
         const now = Date.now();
         const cached = fabricMetaCache.get(cacheKey);
         if (cached && (now - cached.time) < ttlMs) return cached.data;
@@ -3499,7 +3713,7 @@ threaded_server_support=false
                             'Accept': 'application/json'
                         }
                     });
-                    if (!Array.isArray(resp.data)) {
+                    if (!isValid(resp.data)) {
                         throw new Error('Fabric Meta 返回格式异常');
                     }
                     const hostIdx = FABRIC_META_HOSTS.indexOf(host);
@@ -3513,7 +3727,7 @@ threaded_server_support=false
             }
             if (round < 2) await new Promise(r => setTimeout(r, 400));
         }
-        if (cached && Array.isArray(cached.data)) {
+        if (cached && isValid(cached.data)) {
             console.warn(`[FabricMeta] 使用过期缓存兜底: ${cacheKey}`);
             return cached.data;
         }
@@ -3532,6 +3746,17 @@ threaded_server_support=false
             5 * 60 * 1000
         );
         return [...new Set(data.map(v => v && v.loader && v.loader.version).filter(Boolean))];
+    };
+    const fetchFabricServerProfile = async (gameVersion, loaderVersion) => {
+        if (!gameVersion || !loaderVersion) throw new Error('缺少 Fabric 版本信息');
+        const encodedGame = encodeURIComponent(String(gameVersion));
+        const encodedLoader = encodeURIComponent(String(loaderVersion));
+        return fetchFabricMetaJson(
+            `/v2/versions/loader/${encodedGame}/${encodedLoader}/server/json`,
+            `fabric:server:${gameVersion}:${loaderVersion}`,
+            30 * 60 * 1000,
+            data => !!(data && typeof data === 'object' && Array.isArray(data.libraries) && typeof data.mainClass === 'string')
+        );
     };
 
     app.get('/api/setup/versions/mc', requireAuth, async (req, res) => {
@@ -3638,18 +3863,57 @@ threaded_server_support=false
     // --- 1. Mojang Official Vanilla Manifest ---
     let mojangManifestCache = null;
     let mojangManifestCacheTime = 0;
+    const mojangVersionDetailCache = new Map();
+
+    // 并发请求官方与国内镜像，优先采用最先成功返回的有效 JSON
+    const fetchMojangJson = async (urls, validate) => {
+        const errors = [];
+        let pending = urls.length;
+        if (pending === 0) throw new Error('没有可用的 Mojang 请求地址');
+        return new Promise((resolve, reject) => {
+            for (const url of urls) {
+                axios.get(url, {
+                    headers: { 'User-Agent': USER_AGENT_PANEL },
+                    timeout: 10000
+                }).then(resp => {
+                    if (validate && !validate(resp.data)) {
+                        throw new Error('响应格式异常');
+                    }
+                    resolve(resp.data);
+                }).catch(err => {
+                    errors.push(`${url}: ${err.message}`);
+                    pending--;
+                    if (pending === 0) {
+                        reject(new Error(errors.join('; ')));
+                    }
+                });
+            }
+        });
+    };
+
     const fetchMojangManifest = async () => {
         const now = Date.now();
         if (mojangManifestCache && (now - mojangManifestCacheTime < 10 * 60 * 1000)) {
             return mojangManifestCache;
         }
-        const resp = await axios.get('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json', {
-            headers: { 'User-Agent': USER_AGENT_PANEL },
-            timeout: 15000
-        });
-        mojangManifestCache = resp.data;
-        mojangManifestCacheTime = now;
-        return resp.data;
+        const urls = getDownloadCandidateUrls('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
+        let lastError = null;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+                const data = await fetchMojangJson(urls, d => d && Array.isArray(d.versions));
+                mojangManifestCache = data;
+                mojangManifestCacheTime = Date.now();
+                return data;
+            } catch (e) {
+                lastError = e;
+                if (attempt < 2) await new Promise(r => setTimeout(r, 400));
+            }
+        }
+        if (mojangManifestCache) {
+            console.warn('[Mojang] 版本清单刷新失败，使用过期缓存兜底:', lastError?.message || lastError);
+            return mojangManifestCache;
+        }
+        throw lastError || new Error('获取 Mojang 版本清单失败');
     };
 
     const fetchVanillaMcVersions = async () => {
@@ -3658,30 +3922,73 @@ threaded_server_support=false
         return releases;
     };
 
-    const getVanillaServerJarUrl = async (gameVersion) => {
+    const fetchMojangVersionDetail = async (gameVersion, versionUrl) => {
+        const now = Date.now();
+        const cached = mojangVersionDetailCache.get(gameVersion);
+        if (cached && (now - cached.time < 30 * 60 * 1000)) return cached.data;
+        const urls = getDownloadCandidateUrls(versionUrl);
+        let lastError = null;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+                const data = await fetchMojangJson(urls, d => d && d.downloads && typeof d.downloads === 'object');
+                mojangVersionDetailCache.set(gameVersion, { time: Date.now(), data });
+                return data;
+            } catch (e) {
+                lastError = e;
+                if (attempt < 2) await new Promise(r => setTimeout(r, 400));
+            }
+        }
+        if (cached) {
+            console.warn(`[Mojang] 版本 ${gameVersion} 详情刷新失败，使用过期缓存兜底:`, lastError?.message || lastError);
+            return cached.data;
+        }
+        throw lastError || new Error(`获取 Minecraft ${gameVersion} 版本信息失败`);
+    };
+
+    const getVanillaServerDownloadInfo = async (gameVersion) => {
         const manifest = await fetchMojangManifest();
         const target = (manifest.versions || []).find(v => v.id === gameVersion);
         if (!target || !target.url) {
             throw new Error(`未在 Mojang 官方清单中找到版本 ${gameVersion}`);
         }
-        const detailResp = await axios.get(target.url, {
-            headers: { 'User-Agent': USER_AGENT_PANEL },
-            timeout: 15000
-        });
-        const serverJarUrl = detailResp.data?.downloads?.server?.url;
-        if (!serverJarUrl) {
+        const detail = await fetchMojangVersionDetail(gameVersion, target.url);
+        const server = detail.downloads?.server;
+        if (!server || !server.url) {
             throw new Error(`版本 ${gameVersion} 未提供官方 server.jar 下载直链`);
         }
-        return serverJarUrl;
+        return {
+            url: server.url,
+            mirrorUrl: getMinecraftMirrorUrl(server.url),
+            sha1: server.sha1 || null,
+            size: typeof server.size === 'number' ? server.size : null
+        };
+    };
+
+    const getVanillaServerJarUrl = async (gameVersion) => {
+        const info = await getVanillaServerDownloadInfo(gameVersion);
+        return info.url;
+    };
+
+    const fetchExternalJson = async (url, config = {}, retries = 3) => {
+        let lastError = null;
+        for (let attempt = 1; attempt <= retries; attempt++) {
+            try {
+                const resp = await axios.get(url, { timeout: 15000, ...config });
+                return resp.data;
+            } catch (e) {
+                lastError = e;
+                if (attempt < retries) await new Promise(r => setTimeout(r, 500 * attempt));
+            }
+        }
+        throw lastError || new Error(`请求失败: ${url}`);
     };
 
     // --- 2. PaperMC (Downloads API v3) ---
     const fetchPaperMcVersions = async () => {
-        const resp = await axios.get('https://fill.papermc.io/v3/projects/paper', {
-            headers: { 'User-Agent': USER_AGENT_PANEL },
-            timeout: 15000
+        const respData = await fetchExternalJson('https://fill.papermc.io/v3/projects/paper', {
+            headers: { 'User-Agent': USER_AGENT_PANEL }
         });
-        const versionsObj = resp.data?.versions || {};
+        const versionsObj = respData?.versions || {};
         const all = Object.values(versionsObj).flat();
         const stable = all.filter(v => !v.includes('-rc') && !v.includes('-pre'));
         return stable.sort((a, b) => {
@@ -3695,20 +4002,18 @@ threaded_server_support=false
     };
 
     const fetchPaperBuilds = async (gameVersion) => {
-        const resp = await axios.get(`https://fill.papermc.io/v3/projects/paper/versions/${gameVersion}`, {
-            headers: { 'User-Agent': USER_AGENT_PANEL },
-            timeout: 15000
+        const data = await fetchExternalJson(`https://fill.papermc.io/v3/projects/paper/versions/${encodeURIComponent(gameVersion)}`, {
+            headers: { 'User-Agent': USER_AGENT_PANEL }
         });
-        const builds = resp.data?.builds || [];
+        const builds = data?.builds || [];
         return [...builds].sort((a, b) => b - a).map(String);
     };
 
     const getPaperServerJarUrl = async (gameVersion, build) => {
-        const resp = await axios.get(`https://fill.papermc.io/v3/projects/paper/versions/${gameVersion}/builds/${build}`, {
-            headers: { 'User-Agent': USER_AGENT_PANEL },
-            timeout: 15000
+        const data = await fetchExternalJson(`https://fill.papermc.io/v3/projects/paper/versions/${encodeURIComponent(gameVersion)}/builds/${encodeURIComponent(build)}`, {
+            headers: { 'User-Agent': USER_AGENT_PANEL }
         });
-        const url = resp.data?.downloads?.['server:default']?.url || resp.data?.downloads?.['server:mojang']?.url;
+        const url = data?.downloads?.['server:default']?.url || data?.downloads?.['server:mojang']?.url;
         if (!url) {
             throw new Error(`Paper 构建 ${build} 未包含可用下载直链`);
         }
@@ -3717,20 +4022,18 @@ threaded_server_support=false
 
     // --- 3. Purpur (API v2) ---
     const fetchPurpurMcVersions = async () => {
-        const resp = await axios.get('https://api.purpurmc.org/v2/purpur', {
-            headers: { 'User-Agent': USER_AGENT_PANEL },
-            timeout: 15000
+        const data = await fetchExternalJson('https://api.purpurmc.org/v2/purpur', {
+            headers: { 'User-Agent': USER_AGENT_PANEL }
         });
-        const versions = resp.data?.versions || [];
+        const versions = data?.versions || [];
         return [...versions].reverse();
     };
 
     const fetchPurpurBuilds = async (gameVersion) => {
-        const resp = await axios.get(`https://api.purpurmc.org/v2/purpur/${gameVersion}`, {
-            headers: { 'User-Agent': USER_AGENT_PANEL },
-            timeout: 15000
+        const data = await fetchExternalJson(`https://api.purpurmc.org/v2/purpur/${encodeURIComponent(gameVersion)}`, {
+            headers: { 'User-Agent': USER_AGENT_PANEL }
         });
-        const allBuilds = resp.data?.builds?.all || [];
+        const allBuilds = data?.builds?.all || [];
         return [...allBuilds].reverse();
     };
 
@@ -3740,8 +4043,8 @@ threaded_server_support=false
 
     // --- 4. Forge & NeoForge ---
     const fetchForgeVersions = async (gameVersion) => {
-        const resp = await axios.get('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json', { timeout: 15000 });
-        const promos = resp.data?.promos || {};
+        const data = await fetchExternalJson('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json');
+        const promos = data?.promos || {};
         const versions = [];
         for (const [key, val] of Object.entries(promos)) {
             if (key.startsWith(gameVersion)) {
@@ -3752,15 +4055,15 @@ threaded_server_support=false
     };
 
     const fetchNeoForgeVersions = async (gameVersion) => {
-        const resp = await axios.get('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge', { timeout: 15000 });
-        const allVersions = resp.data?.versions || [];
+        const data = await fetchExternalJson('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge');
+        const allVersions = data?.versions || [];
         const prefix = gameVersion.replace(/^1\./, '') + '.';
         return allVersions.filter(v => v.startsWith(prefix) && !v.includes('-beta'));
     };
 
     const fetchForgeMcVersions = async () => {
-        const resp = await axios.get('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json', { timeout: 15000 });
-        const promos = resp.data?.promos || {};
+        const data = await fetchExternalJson('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json');
+        const promos = data?.promos || {};
         const mcVersions = new Set();
         for (const key of Object.keys(promos)) {
             const mc = key.split('-')[0];
@@ -3777,8 +4080,8 @@ threaded_server_support=false
     };
 
     const fetchNeoForgeMcVersions = async () => {
-        const resp = await axios.get('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge', { timeout: 15000 });
-        const allVersions = resp.data.versions || [];
+        const data = await fetchExternalJson('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge');
+        const allVersions = data?.versions || [];
         const mcVersions = new Set();
         for (const v of allVersions) {
             if (v.includes('-beta')) continue;
@@ -3798,9 +4101,12 @@ threaded_server_support=false
         });
     };
 
-    const runForgeInstaller = async (instDir, installerPath, javaPath, instanceId, instState) => {
+    const runForgeInstaller = async (instDir, installerPath, javaPath, instanceId, instState, mirrorUrl = null) => {
         return new Promise((resolve, reject) => {
-            const proc = spawn(javaPath, ['-jar', installerPath, '--installServer'], { cwd: instDir });
+            const args = ['-jar', installerPath];
+            if (mirrorUrl) args.push('--mirror', mirrorUrl);
+            args.push('--installServer');
+            const proc = spawn(javaPath, args, { cwd: instDir });
             let lastLine = '';
             proc.stdout.on('data', (d) => { lastLine = d.toString().trim(); });
             proc.stderr.on('data', (d) => { lastLine = d.toString().trim(); });
@@ -3810,6 +4116,377 @@ threaded_server_support=false
             });
             proc.on('error', reject);
         });
+    };
+
+    // 预下载 Fabric 服务端运行环境，避免外部启动器在运行期访问境外源导致启动超时
+    // 结构参考 Axolotl：.fabric/server/<game>-server.jar + libraries/ + 内部启动 jar
+    const prepareFabricServerRuntime = async (instanceId, instDir, gameVersion, loaderVersion, progressStart = 20, progressEnd = 92) => {
+        const safePart = (v, label) => {
+            const str = String(v || '');
+            if (!str || str.includes('/') || str.includes('\\') || str.includes('..')) {
+                throw new Error(`无效的 Fabric ${label}: ${v}`);
+            }
+            return str;
+        };
+        const safeGameVersion = safePart(gameVersion, '游戏版本');
+        const safeLoaderVersion = safePart(loaderVersion, '加载器版本');
+        const span = Math.max(1, progressEnd - progressStart);
+        const fabricRuntimeDir = path.join(instDir, '.fabric', 'server');
+        const librariesRoot = path.resolve(instDir, 'libraries');
+        await fs.ensureDir(fabricRuntimeDir);
+        await fs.ensureDir(librariesRoot);
+
+        const gameJarPath = path.join(fabricRuntimeDir, `${safeGameVersion}-server.jar`);
+        const launchJarPath = path.join(fabricRuntimeDir, `fabric-loader-server-${safeLoaderVersion}-minecraft-${safeGameVersion}.jar`);
+
+        // 1. Minecraft 官方服务端核心（自动走 Mojang/BMC 镜像并发选择）
+        const serverInfo = await getVanillaServerDownloadInfo(safeGameVersion);
+        const gameStart = progressStart;
+        const gameEnd = progressStart + Math.round(span * 0.4);
+        appendLog(instanceId, `[系统] 正在下载 Minecraft ${safeGameVersion} 官方服务端核心（支持国内镜像加速）...\n`);
+        await downloadWithProgress(instanceId, serverInfo.url, gameJarPath, {
+            stepText: `正在下载 Minecraft ${safeGameVersion} 官方服务端核心...`,
+            headers: { 'User-Agent': USER_AGENT_PANEL },
+            weightPercent: [gameStart, gameEnd],
+            retries: 4,
+            sha1: serverInfo.sha1,
+            size: serverInfo.size
+        });
+
+        // 2. Fabric 服务端依赖清单
+        updateSetupProgress(instanceId, {
+            isInstalling: true,
+            step: 'preparing',
+            stepText: '正在获取 Fabric 服务端依赖清单...',
+            percent: gameEnd,
+            error: null
+        });
+        const profile = await fetchFabricServerProfile(safeGameVersion, safeLoaderVersion);
+        if (!Array.isArray(profile.libraries) || profile.libraries.length === 0) {
+            throw new Error('Fabric 服务端依赖清单为空');
+        }
+
+        const libs = [];
+        for (const library of profile.libraries) {
+            if (!library || !library.name) continue;
+            const relative = mavenCoordinateToPath(library.name);
+            if (!relative) throw new Error(`无效的 Fabric 依赖坐标: ${library.name}`);
+            const destPath = path.resolve(librariesRoot, relative);
+            if (destPath !== librariesRoot && !destPath.startsWith(librariesRoot + path.sep)) {
+                throw new Error(`非法的 Fabric 依赖路径: ${library.name}`);
+            }
+            const baseUrl = library.url || 'https://libraries.minecraft.net/';
+            let downloadUrl;
+            try {
+                downloadUrl = new URL(relative, baseUrl).href;
+            } catch (_) {
+                throw new Error(`无效的 Fabric 依赖下载地址: ${library.name}`);
+            }
+            libs.push({
+                name: library.name,
+                relative,
+                destPath,
+                url: downloadUrl,
+                sha1: library.sha1 || null,
+                size: typeof library.size === 'number' ? library.size : null
+            });
+        }
+        const loaderLib = libs.find(l => l.name.startsWith('net.fabricmc:fabric-loader:'));
+        if (!loaderLib) throw new Error('Fabric 依赖清单中缺少 fabric-loader');
+
+        // 3. 并发镜像下载所有依赖库（带 SHA1 校验与自动重试）
+        const libStart = gameEnd;
+        const libEnd = progressStart + Math.round(span * 0.9);
+        const weights = libs.map(l => (l.size && l.size > 0) ? l.size : 1024 * 1024);
+        const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
+        let cumulative = 0;
+        for (let i = 0; i < libs.length; i++) {
+            const lib = libs[i];
+            const ratioStart = cumulative / totalWeight;
+            cumulative += weights[i];
+            const ratioEnd = cumulative / totalWeight;
+            const libStartPct = libStart + Math.round((libEnd - libStart) * ratioStart);
+            const libEndPct = libStart + Math.round((libEnd - libStart) * ratioEnd);
+
+            let alreadyValid = false;
+            if (fs.existsSync(lib.destPath)) {
+                try {
+                    const stat = await fs.stat(lib.destPath);
+                    let valid = !lib.size || stat.size === lib.size;
+                    if (valid && lib.sha1) {
+                        valid = (await sha1File(lib.destPath)).toLowerCase() === String(lib.sha1).toLowerCase();
+                    }
+                    alreadyValid = valid;
+                } catch (_) {
+                    alreadyValid = false;
+                }
+            }
+            if (alreadyValid) {
+                updateSetupProgress(instanceId, {
+                    isInstalling: true,
+                    step: 'preparing',
+                    stepText: `Fabric 依赖已就绪 (${i + 1}/${libs.length}): ${lib.name}`,
+                    percent: libEndPct
+                });
+                continue;
+            }
+
+            try {
+                if (fs.existsSync(lib.destPath)) await fs.remove(lib.destPath);
+            } catch (_) { }
+            await fs.ensureDir(path.dirname(lib.destPath));
+            appendLog(instanceId, `[系统] 下载 Fabric 依赖 (${i + 1}/${libs.length}): ${lib.name}\n`);
+            await downloadWithProgress(instanceId, lib.url, lib.destPath, {
+                stepText: `正在下载 Fabric 依赖 (${i + 1}/${libs.length}): ${lib.name}`,
+                headers: { 'User-Agent': USER_AGENT_PANEL },
+                weightPercent: [libStartPct, libEndPct],
+                retries: 4,
+                sha1: lib.sha1,
+                size: lib.size
+            });
+        }
+
+        // 4. 生成内部启动 jar（FabricServerLauncher + Class-Path + launch.mainClass）
+        updateSetupProgress(instanceId, {
+            isInstalling: true,
+            step: 'preparing',
+            stepText: '正在生成 Fabric 离线启动器...',
+            percent: libEnd,
+            error: null
+        });
+        const loaderMainClass = readJarMainClass(loaderLib.destPath);
+        if (!loaderMainClass) {
+            throw new Error('无法读取 fabric-loader 的 Main-Class，依赖文件可能损坏');
+        }
+        const classPathEntries = libs.map(l => `../../libraries/${l.relative}`);
+        writeFabricLaunchJar(launchJarPath, loaderMainClass, profile.mainClass, classPathEntries);
+
+        if (!fs.existsSync(gameJarPath) || !fs.existsSync(launchJarPath)) {
+            throw new Error('Fabric 运行文件生成不完整');
+        }
+        appendLog(instanceId, `[系统] Fabric 离线运行环境准备完成（${libs.length} 个依赖库，启动时无需再访问外网下载）\n`);
+        updateSetupProgress(instanceId, {
+            isInstalling: false,
+            step: 'preparing',
+            stepText: 'Fabric 服务端运行环境准备完成',
+            percent: progressEnd
+        });
+    };
+
+    const isFabricRuntimeReady = (instDir, gameJarPath, launchJarPath) => {
+        try {
+            if (!fs.existsSync(gameJarPath) || fs.statSync(gameJarPath).size < 1024 * 1024) return false;
+            if (!fs.existsSync(launchJarPath)) return false;
+            const zip = new AdmZip(launchJarPath);
+            const manifestEntry = zip.getEntry('META-INF/MANIFEST.MF');
+            if (!manifestEntry) return false;
+            const manifestText = zip.readAsText(manifestEntry).replace(/\r?\n\s+/g, '');
+            const classPathMatch = manifestText.match(/^Class-Path:\s*(.+)$/mi);
+            if (!classPathMatch) return false;
+            const launchDir = path.dirname(launchJarPath);
+            for (const entry of classPathMatch[1].trim().split(/\s+/)) {
+                if (!entry) continue;
+                let relativePath = entry;
+                try { relativePath = decodeURIComponent(entry); } catch (_) {}
+                const libPath = path.resolve(launchDir, relativePath);
+                if (!fs.existsSync(libPath) || fs.statSync(libPath).size === 0) return false;
+            }
+            return true;
+        } catch (_) {
+            return false;
+        }
+    };
+
+    // 启动旧版已安装的 Fabric 实例时自动补齐运行环境文件，避免运行期访问境外源
+    const ensureFabricServerRuntime = async (instanceId, instDir, jarName) => {
+        const outerJar = path.join(instDir, jarName || appConfig.jarName || 'fabric-server-launch.jar');
+        if (!fs.existsSync(outerJar)) return;
+        let gameVersion = '';
+        let loaderVersion = '';
+        try {
+            const zip = new AdmZip(outerJar);
+            const propsEntry = zip.getEntry('install.properties');
+            if (!propsEntry) return;
+            const propsText = zip.readAsText(propsEntry);
+            for (const line of propsText.split(/\r?\n/)) {
+                const idx = line.indexOf('=');
+                if (idx < 0) continue;
+                const key = line.slice(0, idx).trim();
+                const value = line.slice(idx + 1).trim();
+                if (key === 'game-version') gameVersion = value;
+                if (key === 'fabric-loader-version') loaderVersion = value;
+            }
+        } catch (_) {
+            return;
+        }
+        if (!gameVersion || !loaderVersion) return;
+        const runtimeDir = path.join(instDir, '.fabric', 'server');
+        const gameJarPath = path.join(runtimeDir, `${gameVersion}-server.jar`);
+        const launchJarPath = path.join(runtimeDir, `fabric-loader-server-${loaderVersion}-minecraft-${gameVersion}.jar`);
+        if (isFabricRuntimeReady(instDir, gameJarPath, launchJarPath)) return;
+
+        appendLog(instanceId, `[系统] 检测到 Fabric 运行环境文件不完整，正在自动预下载（国内镜像加速）...\n`);
+        await prepareFabricServerRuntime(instanceId, instDir, gameVersion, loaderVersion, 5, 92);
+        if (!isFabricRuntimeReady(instDir, gameJarPath, launchJarPath)) {
+            throw new Error('Fabric 运行环境文件校验未通过');
+        }
+    };
+
+    const readZipJsonEntry = (zip, entryName) => {
+        try {
+            const normalized = String(entryName || '').replace(/^\/+/, '');
+            const entry = zip.getEntry(normalized);
+            if (!entry) return null;
+            return JSON.parse(zip.readAsText(entry));
+        } catch (_) {
+            return null;
+        }
+    };
+
+    const installerSupportsMirrorOption = (installerPath) => {
+        try {
+            const zip = new AdmZip(installerPath);
+            return !!zip.getEntry('net/minecraftforge/installer/json/Mirror.class');
+        } catch (_) {
+            return false;
+        }
+    };
+
+    // 解析 Forge/NeoForge 安装器内置清单，提前下载全部依赖库与 Minecraft 服务端核心
+    const buildLoaderInstallerPrefetchTasks = async (instanceId, instDir, installerPath, gameVersion, loaderLabel) => {
+        const tasks = new Map();
+        let serverTask = null;
+        const librariesRoot = path.resolve(instDir, 'libraries');
+        let zip;
+        try {
+            zip = new AdmZip(installerPath);
+        } catch (e) {
+            appendLog(instanceId, `[系统] 无法解析 ${loaderLabel} 安装器，跳过依赖预下载: ${e.message}\n`);
+            return [];
+        }
+
+        try {
+            const profile = readZipJsonEntry(zip, 'install_profile.json') || {};
+            const versionEntry = (typeof profile.json === 'string' && profile.json) ? profile.json : '/version.json';
+            const version = readZipJsonEntry(zip, versionEntry) || readZipJsonEntry(zip, 'version.json') || {};
+            const embeddedNames = new Set(zip.getEntries().map(e => e.entryName));
+
+            // Minecraft 官方服务端核心（放到安装器期望的 libraries/net/minecraft/server/<版本>/ 路径）
+            let serverRel = '';
+            if (typeof profile.serverJarPath === 'string' && profile.serverJarPath) {
+                serverRel = profile.serverJarPath
+                    .replace(/\{LIBRARY_DIR\}/g, 'libraries')
+                    .replace(/\{MINECRAFT_VERSION\}/g, String(gameVersion))
+                    .replace(/\{ROOT\}/g, '')
+                    .replace(/\\/g, '/')
+                    .replace(/^\/+/, '');
+            }
+            let serverDest = null;
+            if (serverRel) {
+                const normalized = path.posix.normalize(serverRel);
+                if (normalized.startsWith('libraries/') && !normalized.includes('..')) {
+                    const abs = path.resolve(instDir, normalized);
+                    if (abs.startsWith(librariesRoot + path.sep)) serverDest = abs;
+                }
+            }
+            if (!serverDest) {
+                serverDest = path.resolve(librariesRoot, 'net', 'minecraft', 'server', String(gameVersion), `server-${gameVersion}.jar`);
+            }
+            try {
+                const serverInfo = await getVanillaServerDownloadInfo(gameVersion);
+                serverTask = {
+                    name: `Minecraft ${gameVersion} 官方服务端核心`,
+                    destPath: serverDest,
+                    url: serverInfo.url,
+                    sha1: serverInfo.sha1,
+                    size: serverInfo.size
+                };
+            } catch (e) {
+                console.warn(`[${loaderLabel}] 获取 Minecraft ${gameVersion} 服务端信息失败: ${e.message}`);
+                appendLog(instanceId, `[系统] 获取 Minecraft ${gameVersion} 服务端信息失败，将交由安装器处理: ${e.message}\n`);
+            }
+
+            const allLibraries = [
+                ...(Array.isArray(profile.libraries) ? profile.libraries : []),
+                ...(Array.isArray(version.libraries) ? version.libraries : [])
+            ];
+            for (const lib of allLibraries) {
+                if (!lib) continue;
+                const artifact = lib.downloads?.artifact;
+                let rel = artifact?.path || (lib.name ? mavenCoordinateToPath(lib.name) : null);
+                if (!rel) continue;
+                rel = String(rel).replace(/\\/g, '/').replace(/^\/+/, '');
+                const normalizedRel = path.posix.normalize(rel);
+                if (!normalizedRel || normalizedRel.startsWith('..') || normalizedRel.includes('..')) continue;
+                if (embeddedNames.has(`maven/${normalizedRel}`)) continue;
+                const destPath = path.resolve(librariesRoot, normalizedRel);
+                if (!destPath.startsWith(librariesRoot + path.sep)) continue;
+                let url = artifact?.url;
+                if (!url && lib.url) {
+                    try { url = new URL(normalizedRel, lib.url).href; } catch (_) {}
+                }
+                if (!url || !/^https?:\/\//i.test(url)) continue;
+                const sha1 = artifact?.sha1 || lib.sha1 || null;
+                const size = typeof artifact?.size === 'number' ? artifact.size : (typeof lib.size === 'number' ? lib.size : null);
+                if (!tasks.has(normalizedRel)) {
+                    tasks.set(normalizedRel, {
+                        name: lib.name || normalizedRel,
+                        destPath,
+                        url,
+                        sha1,
+                        size
+                    });
+                }
+            }
+        } catch (e) {
+            console.warn(`[${loaderLabel}] 解析安装器依赖清单失败: ${e.message}`);
+        }
+
+        const list = [];
+        if (serverTask) list.push(serverTask);
+        for (const task of tasks.values()) list.push(task);
+        return list;
+    };
+
+    const prefetchLoaderInstallerDependencies = async (instanceId, instDir, installerPath, gameVersion, loaderLabel, progressStart = 12, progressEnd = 55) => {
+        const tasks = await buildLoaderInstallerPrefetchTasks(instanceId, instDir, installerPath, gameVersion, loaderLabel);
+        if (!tasks.length) return;
+        const span = Math.max(1, progressEnd - progressStart);
+        const weights = tasks.map(t => (t.size && t.size > 0) ? t.size : 1024 * 1024);
+        const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
+        appendLog(instanceId, `[系统] 正在预下载 ${loaderLabel} 运行依赖（共 ${tasks.length} 项，支持国内镜像加速）...\n`);
+        let cumulative = 0;
+        for (let i = 0; i < tasks.length; i++) {
+            const task = tasks[i];
+            const ratioStart = cumulative / totalWeight;
+            cumulative += weights[i];
+            const ratioEnd = cumulative / totalWeight;
+            const startPct = progressStart + Math.round(span * ratioStart);
+            const endPct = progressStart + Math.round(span * ratioEnd);
+
+            if (await isDownloadedFileValid(task.destPath, task.sha1, task.size)) {
+                updateSetupProgress(instanceId, {
+                    isInstalling: true,
+                    step: 'preparing',
+                    stepText: `${loaderLabel} 依赖已就绪 (${i + 1}/${tasks.length})`,
+                    percent: endPct
+                });
+                continue;
+            }
+            try {
+                if (fs.existsSync(task.destPath)) await fs.remove(task.destPath);
+            } catch (_) { }
+            await fs.ensureDir(path.dirname(task.destPath));
+            await downloadWithProgress(instanceId, task.url, task.destPath, {
+                stepText: `正在预下载 ${loaderLabel} 依赖 (${i + 1}/${tasks.length}): ${task.name}`,
+                headers: { 'User-Agent': USER_AGENT_PANEL },
+                weightPercent: [startPct, endPct],
+                retries: 3,
+                sha1: task.sha1,
+                size: task.size
+            });
+        }
+        appendLog(instanceId, `[系统] ${loaderLabel} 运行依赖预下载完成（${tasks.length} 项）\n`);
     };
 
     const installLoaderCore = async (instanceId, instDir, instState, loaderType, gameVersion, loaderVersion) => {
@@ -3843,30 +4520,40 @@ threaded_server_support=false
 
             let actualLoaderVersion = loaderVersion;
             if (loaderType === 'fabric') {
-                const installerUrl = `https://meta.fabricmc.net/v2/versions/loader/${gameVersion}/${loaderVersion}/1.0.1/server/jar`;
-                appendLog(instanceId, `[系统] 开始下载 Fabric 服务端核心...\n`);
+                const encodedGame = encodeURIComponent(String(gameVersion));
+                const encodedLoader = encodeURIComponent(String(loaderVersion));
+                const installerUrl = `https://meta.fabricmc.net/v2/versions/loader/${encodedGame}/${encodedLoader}/1.0.1/server/jar`;
+                appendLog(instanceId, `[系统] 开始下载 Fabric 服务端启动器...\n`);
                 await downloadWithProgress(instanceId, installerUrl, targetJar, {
-                    stepText: '正在下载 Fabric 服务端核心...',
-                    weightPercent: [10, 90]
+                    stepText: '正在下载 Fabric 服务端启动器...',
+                    headers: { 'User-Agent': USER_AGENT_PANEL },
+                    weightPercent: [5, 15],
+                    retries: 3
                 });
+                appendLog(instanceId, `[系统] 正在预下载 Minecraft 服务端核心与 Fabric 依赖（国内镜像加速）...\n`);
+                await prepareFabricServerRuntime(instanceId, instDir, gameVersion, loaderVersion, 15, 92);
             } else if (loaderType === 'forge') {
                 const installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${gameVersion}-${loaderVersion}/forge-${gameVersion}-${loaderVersion}-installer.jar`;
                 const installerPath = path.join(instDir, `forge-${gameVersion}-${loaderVersion}-installer.jar`);
                 appendLog(instanceId, `[系统] 开始下载 Forge 安装程序...\n`);
                 await downloadWithProgress(instanceId, installerUrl, installerPath, {
                     stepText: '正在下载 Forge 安装程序...',
-                    weightPercent: [10, 45]
+                    headers: { 'User-Agent': USER_AGENT_PANEL },
+                    weightPercent: [5, 12],
+                    retries: 4
                 });
+                await prefetchLoaderInstallerDependencies(instanceId, instDir, installerPath, gameVersion, 'Forge', 12, 55);
                 const rawJavaPath = instConf.javaPath || appConfig.javaPath;
                 const javaPath = resolveJavaPath(rawJavaPath);
                 appendLog(instanceId, `[系统] 正在运行 Forge 安装器，请稍候...\n`);
                 updateSetupProgress(instanceId, {
                     step: 'installing',
-                    stepText: '正在运行 Forge 安装程序解包服务端依赖 (耗时约 1~3 分钟)...',
-                    percent: 50,
+                    stepText: '正在运行 Forge 安装程序处理服务端依赖 (耗时约 1~3 分钟)...',
+                    percent: 55,
                     speed: 0
                 });
-                await runForgeInstaller(instDir, installerPath, javaPath, instanceId, instState);
+                const forgeMirror = installerSupportsMirrorOption(installerPath) ? `${BMCLAPI_DOWNLOAD_BASE}/maven/` : null;
+                await runForgeInstaller(instDir, installerPath, javaPath, instanceId, instState, forgeMirror);
                 try { await fs.remove(installerPath); } catch (e) { }
                 updateSetupProgress(instanceId, { percent: 90, stepText: 'Forge 安装完成，清理临时文件...' });
             } else if (loaderType === 'neoforge') {
@@ -3875,18 +4562,22 @@ threaded_server_support=false
                 appendLog(instanceId, `[系统] 开始下载 NeoForge 安装程序...\n`);
                 await downloadWithProgress(instanceId, installerUrl, installerPath, {
                     stepText: '正在下载 NeoForge 安装程序...',
-                    weightPercent: [10, 45]
+                    headers: { 'User-Agent': USER_AGENT_PANEL },
+                    weightPercent: [5, 12],
+                    retries: 4
                 });
+                await prefetchLoaderInstallerDependencies(instanceId, instDir, installerPath, gameVersion, 'NeoForge', 12, 55);
                 const rawJavaPath = instConf.javaPath || appConfig.javaPath;
                 const javaPath = resolveJavaPath(rawJavaPath);
                 appendLog(instanceId, `[系统] 正在运行 NeoForge 安装器，请稍候...\n`);
                 updateSetupProgress(instanceId, {
                     step: 'installing',
-                    stepText: '正在运行 NeoForge 安装程序解包服务端依赖 (耗时约 1~3 分钟)...',
-                    percent: 50,
+                    stepText: '正在运行 NeoForge 安装程序处理服务端依赖 (耗时约 1~3 分钟)...',
+                    percent: 55,
                     speed: 0
                 });
-                await runForgeInstaller(instDir, installerPath, javaPath, instanceId, instState);
+                const neoMirror = installerSupportsMirrorOption(installerPath) ? `${BMCLAPI_DOWNLOAD_BASE}/maven/` : null;
+                await runForgeInstaller(instDir, installerPath, javaPath, instanceId, instState, neoMirror);
                 try { await fs.remove(installerPath); } catch (e) { }
                 updateSetupProgress(instanceId, { percent: 90, stepText: 'NeoForge 安装完成，清理临时文件...' });
             } else if (loaderType === 'vanilla') {
@@ -3896,12 +4587,15 @@ threaded_server_support=false
                     stepText: `正在获取 Mojang 官方原版核心 (${gameVersion}) 下载地址...`,
                     percent: 10
                 });
-                const serverJarUrl = await getVanillaServerJarUrl(gameVersion);
+                const serverInfo = await getVanillaServerDownloadInfo(gameVersion);
                 appendLog(instanceId, `[系统] 开始下载官方原版核心 server.jar...\n`);
-                await downloadWithProgress(instanceId, serverJarUrl, targetJar, {
+                await downloadWithProgress(instanceId, serverInfo.url, targetJar, {
                     stepText: `正在下载 Mojang 官方原版核心 (${gameVersion})...`,
                     headers: { 'User-Agent': USER_AGENT_PANEL },
-                    weightPercent: [15, 90]
+                    weightPercent: [15, 90],
+                    retries: 4,
+                    sha1: serverInfo.sha1,
+                    size: serverInfo.size
                 });
                 actualLoaderVersion = 'standard';
             } else if (loaderType === 'paper') {
@@ -3931,7 +4625,8 @@ threaded_server_support=false
                 await downloadWithProgress(instanceId, serverJarUrl, targetJar, {
                     stepText: `正在下载 Paper 核心 (${gameVersion} build #${actualLoaderVersion})...`,
                     headers: { 'User-Agent': USER_AGENT_PANEL },
-                    weightPercent: [15, 90]
+                    weightPercent: [15, 90],
+                    retries: 4
                 });
             } else if (loaderType === 'purpur') {
                 let build = loaderVersion;
@@ -3954,7 +4649,8 @@ threaded_server_support=false
                 await downloadWithProgress(instanceId, serverJarUrl, targetJar, {
                     stepText: `正在下载 Purpur 核心 (${gameVersion} build #${actualLoaderVersion})...`,
                     headers: { 'User-Agent': USER_AGENT_PANEL },
-                    weightPercent: [15, 90]
+                    weightPercent: [15, 90],
+                    retries: 4
                 });
             } else {
                 throw new Error(`不支持的加载器核心类型: ${loaderType}`);
@@ -6303,6 +6999,16 @@ threaded_server_support=false
             const coreMatch = files.find(f => f.startsWith('paper-') || f.startsWith('purpur-') || f.startsWith('spigot-') || f.startsWith('forge-') || f.startsWith('neoforge-') || f === 'server.jar');
             if (coreMatch) jarName = coreMatch;
             else if (files.length > 0) jarName = files[0];
+        }
+
+        if (loaderType === 'fabric') {
+            try {
+                await ensureFabricServerRuntime(instanceId, instDir, jarName);
+            } catch (e) {
+                instState.status = 'stopped';
+                appendLog(instanceId, `[系统] Fabric 运行环境准备失败: ${e.message}\n`);
+                return res.json({ success: false, errorType: 'fabric_prepare_failed', message: `Fabric 运行环境下载失败: ${e.message}` });
+            }
         }
 
         const javaVer = await checkJavaVersion(javaPath);

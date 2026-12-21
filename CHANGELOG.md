@@ -1,5 +1,48 @@
 # 4YPanel 更新日志
 
+## [2.6.7] - 2026-12-20
+
+### 🌐 全服务端类型国内镜像下载适配与安装离线化
+
+- **参考 Axolotl 启动器的镜像策略，新增 Minecraft 资源国内加速路由**：
+  - Mojang：`piston-meta.mojang.com`、`piston-data.mojang.com`、`launchermeta.mojang.com`、`launcher.mojang.com` 映射到 BMCLAPI 同路径；
+  - 游戏资源与依赖库：`resources.download.minecraft.net` → BMCLAPI `/assets`，`libraries.minecraft.net` / `maven.fabricmc.net` / `maven.minecraftforge.net` → BMCLAPI `/maven`；
+  - Fabric 元数据：`meta.fabricmc.net` → BMCLAPI `/fabric-meta`；
+  - NeoForge：`maven.neoforged.net/releases/...` → BMCLAPI `/maven/...`；
+  - Maven Central（`repo.maven.apache.org` / `repo1.maven.org`）→ 阿里云 Maven 公共仓库；
+  - `downloadWithProgress` 自动识别镜像地址，官方源与镜像源并发竞速，采用最先响应的线路并立即取消其余请求；失败自动重试，下载后校验文件大小与 SHA1，校验失败或中断会自动清理半成品并重试。
+
+- **Mojang 元数据与版本信息容灾增强**：
+  - 版本清单与版本详情 JSON 改为官方源与 BMCLAPI 并发竞速获取；
+  - 增加超时（10 秒）、重试（2 轮）、10 分钟清单缓存、30 分钟版本详情缓存与过期缓存兜底；
+  - 原版服务端核心下载附带官方 SHA1 与文件大小校验，所有调用方共享加速。
+
+- **Fabric 服务端安装离线化与旧实例自愈**：
+  - 安装时不再只下载外层 `fabric-server-launch.jar`，而是同步预下载：
+    - `.fabric/server/<游戏版本>-server.jar`：Minecraft 官方服务端核心（经镜像加速并校验 SHA1）；
+    - `libraries/...`：Fabric 服务端依赖清单中的全部 Maven 依赖库（逐项校验 SHA1）；
+    - `.fabric/server/fabric-loader-server-<loader>-minecraft-<game>.jar`：本地生成的启动 jar（含正确折行的 `Class-Path` 与 `fabric-server-launch.properties` 的 `launch.mainClass`）；
+  - Fabric 启动器检测到运行环境完整后，启动时不再访问外网下载 Minecraft 服务端或依赖库，直接完成加载并开服；
+  - 启动已有 Fabric 实例时自动检查 `.fabric/server`、服务端核心与全部 Class-Path 依赖，缺失时自动通过国内镜像补齐后再启动，历史实例无需重新安装；
+  - 补齐失败时返回明确错误，不再拖到运行期出现 `SocketTimeoutException` / `Failed to setup fabric server`。
+
+- **Forge / NeoForge 安装器依赖预下载与镜像参数支持**：
+  - 安装 Forge / NeoForge 前解析安装器内置 `install_profile.json` 与 `version.json`；
+  - 自动预下载全部安装器/服务端运行依赖（Forge 约 74 项、NeoForge 约 88 项）及 Minecraft 官方服务端核心到 `libraries/` 对应 Maven 路径；
+  - 预下载逐项校验 SHA1 与文件大小，已存在且校验通过的文件直接复用；
+  - 调用安装器时自动追加 `--mirror https://bmclapi2.bangbang93.com/maven/`，覆盖安装器自身可能触发的 Maven 下载；
+  - 安装器检测到预下载文件后显示 `Checksum validated / Checksum valid` 并跳过网络下载，显著降低国内网络下安装失败率。
+
+- **Vanilla / Paper / Purpur 下载稳定性增强**：
+  - Vanilla 版本清单、版本详情与服务端核心统一走镜像并发与 SHA1 校验；
+  - Paper / Purpur 的版本列表、构建列表接口增加超时与 3 次自动重试；
+  - Paper / Purpur 服务端核心下载重试次数提升至 4 次；因无对应 BMCLAPI 构建镜像，保留官方 CDN 作为最终来源。
+
+- **版本与资源**：
+  - 版本号由 `2.6.6` 提升至 `2.6.7`；
+  - `public/index.html`、`docs/index.html` 静态资源缓存参数及官网角标同步更新为 `2.6.7`；
+  - `docs/sw.js` Service Worker 缓存版本更新为 `4ypanel-landing-v2.6.7`。
+
 ## [2.6.6] - 2026-12-20
 
 ### ⚡ Linux 一键安装、caxa 重命名兼容修复与 Fabric 安装稳定性增强

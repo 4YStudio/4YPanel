@@ -438,6 +438,7 @@ export default {
             if (normalized.includes('1.8') || normalized.includes('java-8') || normalized.includes('jre8') || normalized.includes('jdk8')) return 'Java 8';
             if (normalized.includes('17') || normalized.includes('java-17') || normalized.includes('jdk-17')) return 'Java 17';
             if (normalized.includes('21') || normalized.includes('java-21') || normalized.includes('jdk-21')) return 'Java 21';
+            if (normalized.includes('25') || normalized.includes('java-25') || normalized.includes('jdk-25') || normalized.includes('temurin-25')) return 'Java 25';
             return 'Java';
         };
 
@@ -506,8 +507,10 @@ export default {
                 } else if (act === 'stop') {
                     inst.status = 'stopping';
                 }
-                await api.post('/api/instances/select', { id: inst.id });
-                const res = await api.post(`/api/server/${act}`);
+                await api.post('/api/instances/select', { id: inst.id, instanceId: inst.id });
+                // 与后端 activeInstanceId 保持同步，避免后续请求被全局当前实例覆盖
+                store.currentInstanceId = inst.id;
+                const res = await api.post(`/api/server/${act}`, { instanceId: inst.id });
                 if (res.data && res.data.success === false) {
                     if (act === 'start') {
                         inst.status = 'stopped';
@@ -519,12 +522,12 @@ export default {
                             message: t('properties.port_conflict_msg', { port: res.data.port }),
                             callback: async () => {
                                 try {
-                                    const reassignRes = await api.post('/api/server/reassign_port');
+                                    const reassignRes = await api.post('/api/server/reassign_port', { instanceId: inst.id });
                                     if (reassignRes.data.success) {
                                         showToast(t('properties.port_reassign_success', { port: reassignRes.data.port }), 'success');
                                         inst.status = 'starting';
                                         inst.isRunning = true;
-                                        await api.post('/api/server/start');
+                                        await api.post('/api/server/start', { instanceId: inst.id });
                                         setTimeout(fetchInstances, 1000);
                                     }
                                 } catch (err) {

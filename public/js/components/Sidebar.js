@@ -45,13 +45,24 @@ export const getFirstVisibleView = (instanceId) => {
     const pluginItems = (store.pluginSidebarItems || [])
         .filter(i => i.location === 'instance' || i.location === 'both')
         .map(i => ({ id: i.id, view: i.view }));
-    const allItems = [...adaptedBuiltin, ...pluginItems];
+    const seenIds = new Set();
+    const allItems = [...adaptedBuiltin, ...pluginItems].filter(i => {
+        const key = i.id || i.view;
+        if (!key || seenIds.has(key)) return false;
+        seenIds.add(key);
+        return true;
+    });
     let ordered;
     if (config.order && config.order.length > 0) {
         const itemMap = {};
         allItems.forEach(i => itemMap[i.id] = i);
-        ordered = config.order.map(id => itemMap[id]).filter(Boolean);
-        allItems.forEach(i => { if (!config.order.includes(i.id)) ordered.push(i); });
+        const added = new Set();
+        ordered = config.order.map(id => itemMap[id]).filter(item => {
+            if (!item || added.has(item.id)) return false;
+            added.add(item.id);
+            return true;
+        });
+        allItems.forEach(i => { if (!added.has(i.id)) ordered.push(i); });
     } else {
         ordered = [...allItems];
     }
@@ -270,8 +281,13 @@ export default {
             if (configState.order && configState.order.length > 0) {
                 const itemMap = {};
                 items.forEach(i => itemMap[i.id] = i);
-                ordered = configState.order.map(id => itemMap[id]).filter(Boolean);
-                items.forEach(i => { if (!configState.order.includes(i.id)) ordered.push(i); });
+                const added = new Set();
+                ordered = configState.order.map(id => itemMap[id]).filter(item => {
+                    if (!item || added.has(item.id)) return false;
+                    added.add(item.id);
+                    return true;
+                });
+                items.forEach(i => { if (!added.has(i.id)) ordered.push(i); });
             } else {
                 ordered = [...items];
             }

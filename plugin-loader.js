@@ -6,7 +6,161 @@ const { adaptCommand, normalizeMinecraftLogLine, getServerVersion } = require('.
 
 const DEFAULT_PLUGINS_DIR = path.join(__dirname, 'plugins');
 
-const API_VERSION = '2.0.0';
+const API_VERSION = '2.1.0';
+
+function extractZipSafely(zip, destDir) {
+    const base = path.resolve(destDir);
+    for (const entry of zip.getEntries()) {
+        const rawName = String(entry.entryName || '');
+        if (!rawName || rawName.includes('\0')) throw new Error('Plugin ZIP contains invalid entry path');
+        const normalized = rawName.replace(/\\/g, '/');
+        if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) {
+            throw new Error(`Plugin ZIP contains absolute path entry: ${rawName}`);
+        }
+        const target = path.resolve(base, normalized);
+        const rel = path.relative(base, target);
+        if (rel.startsWith('..') || path.isAbsolute(rel)) {
+            throw new Error(`Plugin ZIP contains path traversal entry: ${rawName}`);
+        }
+    }
+    zip.extractAllTo(destDir, true);
+}
+
+const SETTING_FIELD_TYPES = new Set(['text', 'textarea', 'number', 'boolean', 'select', 'secret', 'password']);
+
+function coerceSettingValue(field, value) {
+    if (!field) return { ok: true, value };
+    if (value === undefined) return { ok: false, error: 'undefined' };
+    const type = field.type || 'text';
+    if (type === 'boolean') {
+        if (typeof value === 'boolean') return { ok: true, value };
+        if (typeof value === 'number' && (value === 0 || value === 1)) return { ok: true, value: value === 1 };
+        if (typeof value === 'string') {
+            const v = value.trim().toLowerCase();
+            if (['true', '1', 'on', 'yes'].includes(v)) return { ok: true, value: true };
+            if (['false', '0', 'off', 'no'].includes(v)) return { ok: true, value: false };
+        }
+        return { ok: false, error: '需要布尔值' };
+    }
+    if (type === 'number') {
+        const num = typeof value === 'number' ? value : (typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN);
+        if (!Number.isFinite(num)) return { ok: false, error: '需要数字' };
+        if (field.min !== undefined && num < Number(field.min)) return { ok: false, error: `不能小于 ${field.min}` };
+        if (field.max !== undefined && num > Number(field.max)) return { ok: false, error: `不能大于 ${field.max}` };
+        return { ok: true, value: num };
+    }
+    if (type === 'select') {
+        const options = Array.isArray(field.options) ? field.options : [];
+        const matched = options.find(opt => opt && (opt.value === value || String(opt.value) === String(value)));
+        if (!matched) return { ok: false, error: '不在可选值范围内' };
+        return { ok: true, value: matched.value };
+    }
+    if (type === 'secret' || type === 'password' || type === 'text' || type === 'textarea') {
+        if (typeof value === 'string') return { ok: true, value };
+        if (typeof value === 'number' || typeof value === 'boolean') return { ok: true, value: String(value) };
+        return { ok: false, error: '需要文本' };
+    }
+    return { ok: true, value };
+}
+
+function normalizeSettingsSchema(schema) {
+    if (!schema || typeof schema !== 'object') throw new Error('Settings schema must be an object');
+    let rawFields = schema.fields;
+    if (rawFields === undefined || rawFields === null) rawFields = [];
+    if (!Array.isArray(rawFields)) {
+        if (typeof rawFields === 'object') {
+            rawFields = Object.entries(rawFields).map(([key, val]) => {
+                if (val && typeof val === 'object') return { key, ...val };
+                return { key, type: String(val || 'text') };
+            });
+        } else {
+            throw new Error('Settings schema.fields must be an array or object');
+        }
+    }
+    const fields = [];
+    const seen = new Set();
+    for (const raw of rawFields) {
+        if (!raw || typeof raw !== 'object') throw new Error('Settings schema field must be an object');
+        const key = String(raw.key || '').trim();
+        if (!key) throw new Error('Settings schema field is missing key');
+        if (seen.has(key)) throw new Error(`Duplicate settings field key: ${key}`);
+        seen.add(key);
+        const type = String(raw.type || 'text').toLowerCase();
+        if (!SETTING_FIELD_TYPES.has(type)) {
+            throw new Error(`Unsupported settings field type "${raw.type}" for "${key}"`);
+        }
+        const field = { ...raw, key, type };
+        if (type === 'select') {
+            if (!Array.isArray(field.options) || field.options.length === 0) {
+                throw new Error(`Settings field "${key}" of type select requires non-empty options`);
+            }
+            field.options = field.options.map(opt => {
+                if (opt && typeof opt === 'object') return { ...opt, value: opt.value !== undefined ? opt.value : opt.label };
+                return { value: opt, label: String(opt) };
+            });
+        }
+        fields.push(field);
+    }
+
+    const rawDefaults = (schema.defaults && typeof schema.defaults === 'object') ? schema.defaults : {};
+    const defaults = {};
+    const fieldMap = new Map(fields.map(f => [f.key, f]));
+    if (fields.length === 0) {
+        Object.assign(defaults, rawDefaults);
+    } else {
+        for (const field of fields) {
+            let candidate;
+            if (Object.prototype.hasOwnProperty.call(rawDefaults, field.key)) candidate = rawDefaults[field.key];
+            else if (field.default !== undefined) candidate = field.default;
+            if (candidate !== undefined) {
+                const res = coerceSettingValue(field, candidate);
+                if (res.ok) defaults[field.key] = res.value;
+            }
+        }
+    }
+    return {
+        schema: { ...schema, fields, defaults },
+        fieldMap
+    };
+}
+
+function normalizeSettingsValues(schema, rawValues) {
+    const fields = Array.isArray(schema?.fields) ? schema.fields : [];
+    const defaults = (schema?.defaults && typeof schema.defaults === 'object') ? schema.defaults : {};
+    const source = (rawValues && typeof rawValues === 'object') ? rawValues : {};
+    if (fields.length === 0) return { ...defaults, ...source };
+    const fieldMap = new Map(fields.map(f => [f.key, f]));
+    const result = {};
+    for (const field of fields) {
+        if (Object.prototype.hasOwnProperty.call(source, field.key)) {
+            const res = coerceSettingValue(field, source[field.key]);
+            if (res.ok) {
+                result[field.key] = res.value;
+                continue;
+            }
+        }
+        if (Object.prototype.hasOwnProperty.call(defaults, field.key)) {
+            result[field.key] = defaults[field.key];
+        }
+    }
+    return result;
+}
+
+function validateSettingsPatch(schema, values) {
+    const fields = Array.isArray(schema?.fields) ? schema.fields : [];
+    if (!values || typeof values !== 'object') return { ok: false, error: '设置值必须是对象' };
+    if (fields.length === 0) return { ok: true, updates: { ...values } };
+    const fieldMap = new Map(fields.map(f => [f.key, f]));
+    const updates = {};
+    for (const [key, rawValue] of Object.entries(values)) {
+        const field = fieldMap.get(key);
+        if (!field) return { ok: false, error: `未知设置项: ${key}` };
+        const res = coerceSettingValue(field, rawValue);
+        if (!res.ok) return { ok: false, error: `设置项 "${key}" 无效: ${res.error}` };
+        updates[key] = res.value;
+    }
+    return { ok: true, updates };
+}
 
 const KNOWN_PERMISSIONS = {
     'fs.read': { label: { zh: '读取文件系统', en: 'Read Filesystem' }, description: { zh: '读取服务器文件', en: 'Read server files' } },
@@ -69,6 +223,8 @@ class PluginLoader {
         this._dashboardCards = [];
         this.pluginRouters = new Map();
         this.publicPluginRouters = new Map();
+        this.publicAliases = new Map();
+        this._publicRateLimits = new Map();
         this._tasks = new Map();
         this._crons = new Map();
         this._eventBus = new EventEmitter();
@@ -176,6 +332,18 @@ class PluginLoader {
     }
 
     registerMiddleware() {
+        // 插件通过 api.registerPublicAlias() 注册的公开路径别名（如 /map），面板不硬编码任何插件专属路径
+        this.app.use((req, res, next) => {
+            if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+            let pathname = req.path || '/';
+            if (pathname.length > 1 && pathname.endsWith('/')) pathname = pathname.slice(0, -1);
+            const alias = this.publicAliases.get(pathname);
+            if (!alias) return next();
+            const qIndex = req.originalUrl.indexOf('?');
+            const query = qIndex >= 0 ? req.originalUrl.slice(qIndex) : '';
+            res.redirect(302, alias.targetUrl + query);
+        });
+
         this.app.use('/api/plugins/:pluginId', (req, res, next) => {
             const pluginId = req.params.pluginId;
             const routers = this.pluginRouters.get(pluginId);
@@ -278,6 +446,29 @@ class PluginLoader {
 
             if (matchedEntry) {
                 const router = typeof matchedEntry === 'function' ? matchedEntry : (matchedEntry.router || matchedEntry);
+                const routeOpts = (typeof matchedEntry === 'object' && matchedEntry.options) ? matchedEntry.options : {};
+                if (routeOpts.rateLimit && typeof routeOpts.rateLimit === 'object') {
+                    const windowMs = Math.max(1000, Number(routeOpts.rateLimit.windowMs) || 60000);
+                    const max = Math.max(1, Number(routeOpts.rateLimit.max) || 60);
+                    const ip = req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
+                    const key = `${pluginId}:${matchedPrefix}:${ip}`;
+                    const now = Date.now();
+                    let record = this._publicRateLimits.get(key);
+                    if (!record || now >= record.resetAt) {
+                        record = { count: 0, resetAt: now + windowMs };
+                        this._publicRateLimits.set(key, record);
+                    }
+                    record.count++;
+                    if (record.count > max) {
+                        res.setHeader('Retry-After', String(Math.ceil((record.resetAt - now) / 1000)));
+                        return res.status(429).json({ error: 'Too Many Requests' });
+                    }
+                    if (this._publicRateLimits.size > 10000) {
+                        for (const [k, v] of this._publicRateLimits) {
+                            if (v.resetAt <= now) this._publicRateLimits.delete(k);
+                        }
+                    }
+                }
                 const originalUrl = req.url;
                 const originalBaseUrl = req.baseUrl;
                 let subPath = req.url.substring(matchedPrefix.length);
@@ -525,6 +716,8 @@ class PluginLoader {
 
         for (const entry of entries) {
             if (!entry.isDirectory()) continue;
+            // 跳过安装/分析/备份等内部临时目录，避免被识别为重复插件
+            if (/^(_tmp_|_update_|\.)/.test(entry.name)) continue;
             const pluginDir = path.join(this.pluginsDir, entry.name);
             const manifestPath = path.join(pluginDir, 'plugin.json');
 
@@ -635,7 +828,20 @@ class PluginLoader {
         const plugin = this.plugins.get(pluginId);
         if (!plugin) throw new Error(`Plugin not found: ${pluginId}`);
         if (plugin.loaded) return plugin.instance;
+        if (plugin._loadingPromise) return plugin._loadingPromise;
 
+        const loadingPromise = this._loadPluginInternal(pluginId);
+        plugin._loadingPromise = loadingPromise;
+        try {
+            return await loadingPromise;
+        } finally {
+            if (plugin._loadingPromise === loadingPromise) plugin._loadingPromise = null;
+        }
+    }
+
+    async _loadPluginInternal(pluginId) {
+        const plugin = this.plugins.get(pluginId);
+        if (!plugin) throw new Error(`Plugin not found: ${pluginId}`);
         const manifest = plugin.manifest;
 
         if (manifest.pluginDependencies) {
@@ -715,9 +921,91 @@ class PluginLoader {
             }
         } catch (e) {
             console.error(`[PluginLoader] Error loading plugin ${pluginId}:`, e);
+            try { this._clearPluginRuntime(pluginId); } catch (_) {}
+            try { this._clearPluginRequireCache(manifest._dir); } catch (_) {}
+            plugin.instance = null;
+            plugin.loaded = false;
             plugin.error = e.message;
             throw e;
         }
+    }
+
+    _clearPluginRuntime(pluginId) {
+        this._sidebarItems = this._sidebarItems.filter(item => item.pluginId !== pluginId);
+
+        for (const key of Object.keys(this._components)) {
+            if (this._components[key] && this._components[key].pluginId === pluginId) {
+                delete this._components[key];
+            }
+        }
+
+        this._dashboardCards = this._dashboardCards.filter(card => card.pluginId !== pluginId);
+
+        this.pluginRouters.delete(pluginId);
+        this.publicPluginRouters.delete(pluginId);
+        for (const [aliasPath, entry] of this.publicAliases) {
+            if (entry && entry.pluginId === pluginId) this.publicAliases.delete(aliasPath);
+        }
+        for (const key of Array.from(this._publicRateLimits.keys())) {
+            if (key.startsWith(pluginId + ':')) this._publicRateLimits.delete(key);
+        }
+
+        const tasks = this._tasks.get(pluginId);
+        if (tasks) {
+            for (const [, task] of tasks) {
+                if (task.status === 'running' || task.status === 'stopping') {
+                    if (typeof task.stop === 'function') {
+                        try { task.stop(); } catch (e) { /* ignore */ }
+                    }
+                }
+            }
+            this._tasks.delete(pluginId);
+        }
+
+        const crons = this._crons.get(pluginId);
+        if (crons) {
+            for (const [, cron] of crons) {
+                if (cron.timer) clearInterval(cron.timer);
+            }
+            this._crons.delete(pluginId);
+        }
+
+        const eventHandlers = this._pluginEventHandlers.get(pluginId);
+        if (eventHandlers) {
+            for (const { event, handler } of eventHandlers) {
+                this._eventBus.removeListener(event, handler);
+            }
+            this._pluginEventHandlers.delete(pluginId);
+        }
+
+        if (this._logHandlers && this._logHandlers.length) {
+            this._logHandlers = this._logHandlers.filter(h => h.pluginId !== pluginId);
+        }
+
+        for (const [event, handlers] of this._lifecycleHandlers) {
+            this._lifecycleHandlers.set(event, handlers.filter(h => h.pluginId !== pluginId));
+        }
+
+        const svcs = this._pluginServices.get(pluginId);
+        if (svcs) {
+            for (const name of svcs) {
+                const cur = this._services.get(name);
+                if (cur && cur.pluginId === pluginId) this._services.delete(name);
+            }
+            this._pluginServices.delete(pluginId);
+        }
+
+        for (const key of Array.from(this._taskCircuitBreakers.keys())) {
+            if (key.startsWith(`${pluginId}:`)) this._taskCircuitBreakers.delete(key);
+        }
+
+        this._pluginSettings.delete(pluginId);
+        this._pluginStatus.delete(pluginId);
+        const storageObj = this._pluginStorage.get(pluginId);
+        if (storageObj && typeof storageObj.save === 'function') {
+            try { storageObj.save(); } catch (e) { }
+        }
+        this._pluginStorage.delete(pluginId);
     }
 
     cleanupPlugin(pluginId) {
@@ -758,6 +1046,13 @@ class PluginLoader {
             this._logHandlers = this._logHandlers.filter(h => h.pluginId !== pluginId);
         }
 
+        for (const [aliasPath, entry] of this.publicAliases) {
+            if (entry.pluginId === pluginId) this.publicAliases.delete(aliasPath);
+        }
+        for (const key of Array.from(this._publicRateLimits.keys())) {
+            if (key.startsWith(pluginId + ':')) this._publicRateLimits.delete(key);
+        }
+
         this._pluginSettings.delete(pluginId);
         this._pluginStatus.delete(pluginId);
     }
@@ -765,10 +1060,14 @@ class PluginLoader {
     async unload(pluginId) {
         const plugin = this.plugins.get(pluginId);
         if (!plugin) throw new Error(`Plugin not found: ${pluginId}`);
-        if (!plugin.loaded) return;
 
         if (plugin.instance && typeof plugin.instance.destroy === 'function') {
-            await plugin.instance.destroy();
+            try {
+                await plugin.instance.destroy();
+            } catch (e) {
+                try { this._recordPluginError(pluginId, 'destroy', e); } catch (_) {}
+                console.warn(`[PluginLoader] Error while destroying plugin ${pluginId}:`, e?.message || e);
+            }
         }
 
         this._clearPluginRequireCache(plugin.manifest._dir);
@@ -778,84 +1077,8 @@ class PluginLoader {
         }
         this._pluginRequireCache.delete(pluginId);
 
-        this._sidebarItems = this._sidebarItems.filter(item => item.pluginId !== pluginId);
-
-        for (const key in this._components) {
-            if (this._components[key].pluginId === pluginId) {
-                delete this._components[key];
-            }
-        }
-
-        this._dashboardCards = this._dashboardCards.filter(card => card.pluginId !== pluginId);
-
-        this.pluginRouters.delete(pluginId);
-        this.publicPluginRouters.delete(pluginId);
-
-        const tasks = this._tasks.get(pluginId);
-        if (tasks) {
-            for (const [name, task] of tasks) {
-                if (task.status === 'running' || task.status === 'stopping') {
-                    if (typeof task.stop === 'function') {
-                        try { task.stop(); } catch (e) { /* ignore */ }
-                    }
-                }
-            }
-            this._tasks.delete(pluginId);
-        }
-
-        const crons = this._crons.get(pluginId);
-        if (crons) {
-            for (const [name, cron] of crons) {
-                if (cron.timer) {
-                    clearInterval(cron.timer);
-                }
-            }
-            this._crons.delete(pluginId);
-        }
-
-        const eventHandlers = this._pluginEventHandlers.get(pluginId);
-        if (eventHandlers) {
-            for (const { event, handler } of eventHandlers) {
-                this._eventBus.removeListener(event, handler);
-            }
-            this._pluginEventHandlers.delete(pluginId);
-        }
-
-        if (this._logHandlers && this._logHandlers.length) {
-            this._logHandlers = this._logHandlers.filter(h => h.pluginId !== pluginId);
-        }
-
-        // Clean up lifecycle handlers
-        for (const [event, handlers] of this._lifecycleHandlers) {
-            this._lifecycleHandlers.set(event, handlers.filter(h => h.pluginId !== pluginId));
-        }
-
-        // Clean up services registered by this plugin
-        const svcs = this._pluginServices.get(pluginId);
-        if (svcs) {
-            for (const name of svcs) {
-                const cur = this._services.get(name);
-                if (cur && cur.pluginId === pluginId) {
-                    this._services.delete(name);
-                }
-            }
-            this._pluginServices.delete(pluginId);
-        }
-
-        // Clean up circuit breakers for this plugin
-        for (const key of Array.from(this._taskCircuitBreakers.keys())) {
-            if (key.startsWith(`${pluginId}:`)) {
-                this._taskCircuitBreakers.delete(key);
-            }
-        }
-
-        this._pluginSettings.delete(pluginId);
-        this._pluginStatus.delete(pluginId);
-        const storageObj = this._pluginStorage.get(pluginId);
-        if (storageObj && typeof storageObj.save === 'function') {
-            try { storageObj.save(); } catch (e) { }
-        }
-        this._pluginStorage.delete(pluginId);
+        // 无论插件当前是否处于 loaded 状态，都清理其已注册的菜单/组件/路由等，避免热更新后残留
+        this._clearPluginRuntime(pluginId);
 
         plugin.instance = null;
         plugin.loaded = false;
@@ -866,9 +1089,19 @@ class PluginLoader {
 
     notifyLogHandlers(instanceId, msg) {
         if (!this._logHandlers || !this._logHandlers.length) return;
-        const normalized = normalizeMinecraftLogLine(msg);
-        for (const { handler } of this._logHandlers) {
-            try { handler(instanceId, normalized); } catch (e) { /* ignore */ }
+        // 去掉 stdout 行尾换行，避免插件使用 `...$` 正则匹配日志时因末尾 \n 失效
+        const normalized = normalizeMinecraftLogLine(msg).replace(/\r?\n+$/, '');
+        for (const { pluginId, handler } of this._logHandlers) {
+            try {
+                const ret = handler(instanceId, normalized);
+                if (ret && typeof ret.catch === 'function') {
+                    ret.catch(err => {
+                        try { this._recordPluginError(pluginId, 'onLog', err); } catch (_) {}
+                    });
+                }
+            } catch (err) {
+                try { this._recordPluginError(pluginId, 'onLog', err); } catch (_) {}
+            }
         }
     }
 
@@ -921,7 +1154,7 @@ class PluginLoader {
 
             sourceDir = path.join(this.pluginsDir, '_tmp_analyze_' + Date.now());
             isTemp = true;
-            zip.extractAllTo(sourceDir, true);
+            extractZipSafely(zip, sourceDir);
         } else {
             sourceDir = pluginPath;
         }
@@ -982,7 +1215,7 @@ class PluginLoader {
 
             const tmpDir = path.join(this.pluginsDir, '_tmp_install_' + Date.now());
             tmpToCleanup = tmpDir;
-            zip.extractAllTo(tmpDir, true);
+            extractZipSafely(zip, tmpDir);
             const entries = fs.readdirSync(tmpDir);
             if (entries.length === 1 && fs.statSync(path.join(tmpDir, entries[0])).isDirectory()) {
                 sourceDir = path.join(tmpDir, entries[0]);
@@ -1013,18 +1246,47 @@ class PluginLoader {
             if (tmpToCleanup) fs.removeSync(tmpToCleanup);
             throw new Error('Invalid plugin target directory');
         }
+        let dataBackupDir = null;
+        const priorSidebarIndex = this._sidebarItems.findIndex(item => item.pluginId === manifest.id);
         if (fs.existsSync(targetDir)) {
             if (this.plugins.has(manifest.id)) {
                 try {
                     await this.unload(manifest.id);
                 } catch (e) {
                     console.warn(`[PluginLoader] Failed to unload existing plugin ${manifest.id} during update:`, e.message);
+                    try { this._clearPluginRuntime(manifest.id); } catch (_) {}
+                }
+            } else {
+                // 清理可能残留的注册信息（例如上次异常卸载/加载失败）
+                try { this._clearPluginRuntime(manifest.id); } catch (_) {}
+            }
+            const existingDataDir = path.join(targetDir, 'data');
+            if (fs.existsSync(existingDataDir)) {
+                try {
+                    dataBackupDir = path.join(this.pluginsDir, `_tmp_data_backup_${manifest.id}_${Date.now()}`);
+                    fs.copySync(existingDataDir, dataBackupDir);
+                } catch (e) {
+                    console.warn(`[PluginLoader] Failed to backup plugin data for ${manifest.id}:`, e.message);
+                    dataBackupDir = null;
                 }
             }
             fs.removeSync(targetDir);
         }
 
         fs.copySync(sourceDir, targetDir);
+
+        // 恢复旧版插件的持久化数据（设置/存储/缓存），避免更新时丢失用户配置
+        if (dataBackupDir) {
+            try {
+                const restoredDataDir = path.join(targetDir, 'data');
+                fs.ensureDirSync(restoredDataDir);
+                fs.copySync(dataBackupDir, restoredDataDir, { overwrite: true });
+            } catch (e) {
+                console.error(`[PluginLoader] Failed to restore plugin data for ${manifest.id}:`, e.message);
+            } finally {
+                try { fs.removeSync(dataBackupDir); } catch (_) {}
+            }
+        }
 
         try {
             await this._installDependencies(targetDir, manifest);
@@ -1036,18 +1298,38 @@ class PluginLoader {
             fs.removeSync(tmpToCleanup);
         }
 
-        await this.discover();
+        // 仅刷新当前安装/更新的插件条目，不能调用 discover() 清空其他已加载插件
+        const installedManifest = fs.readJsonSync(path.join(targetDir, 'plugin.json'));
+        installedManifest._dir = targetDir;
+        installedManifest._enabled = this.pluginState[installedManifest.id]?.enabled ?? (installedManifest.defaultEnabled ?? true);
+        installedManifest._installed = true;
+        const plugin = {
+            manifest: installedManifest,
+            instance: null,
+            loaded: false,
+            error: null
+        };
+        this.plugins.set(installedManifest.id, plugin);
 
-        const plugin = this.plugins.get(manifest.id);
-        if (plugin && plugin.manifest._enabled) {
+        if (plugin.manifest._enabled) {
             try {
-                await this.load(manifest.id);
+                await this.load(installedManifest.id);
             } catch (e) {
-                console.error(`[PluginLoader] Failed to auto-load plugin ${manifest.id} after install/update:`, e.message);
+                console.error(`[PluginLoader] Failed to auto-load plugin ${installedManifest.id} after install/update:`, e.message);
             }
         }
 
-        return manifest;
+        // 更新时尽量保持插件在侧边栏中的原有位置，避免刷新后跳到末尾
+        if (priorSidebarIndex >= 0) {
+            const newItems = this._sidebarItems.filter(item => item.pluginId === installedManifest.id);
+            if (newItems.length) {
+                const rest = this._sidebarItems.filter(item => item.pluginId !== installedManifest.id);
+                rest.splice(Math.min(priorSidebarIndex, rest.length), 0, ...newItems);
+                this._sidebarItems = rest;
+            }
+        }
+
+        return installedManifest;
     }
 
     async uninstall(pluginId) {
@@ -1325,6 +1607,30 @@ class PluginLoader {
                 self.publicPluginRouters.get(pluginId).set(normalizedPrefix, { router, options });
             },
 
+            registerPublicAlias(aliasPath, targetPath) {
+                requirePerm('http.public');
+                const aliases = Array.isArray(aliasPath) ? aliasPath : [aliasPath];
+                const normalizedTarget = String(targetPath || '/').startsWith('/') ? String(targetPath || '/') : '/' + String(targetPath || '/');
+                if (!/^[A-Za-z0-9._\-\/]+$/.test(normalizedTarget) || normalizedTarget.includes('..')) {
+                    throw new Error('registerPublicAlias: invalid target path');
+                }
+                const targetUrl = `/api/public/plugins/${encodeURIComponent(pluginId)}${normalizedTarget}`;
+                for (const rawAlias of aliases) {
+                    if (typeof rawAlias !== 'string' || !rawAlias.startsWith('/')) {
+                        throw new Error('registerPublicAlias: alias path must start with /');
+                    }
+                    if (rawAlias.includes('..') || rawAlias.includes('?') || rawAlias.includes('#') || rawAlias.startsWith('/api/')) {
+                        throw new Error('registerPublicAlias: invalid alias path');
+                    }
+                    const normalizedAlias = rawAlias.length > 1 && rawAlias.endsWith('/') ? rawAlias.slice(0, -1) : rawAlias;
+                    const existing = self.publicAliases.get(normalizedAlias);
+                    if (existing && existing.pluginId !== pluginId) {
+                        throw new Error(`registerPublicAlias: alias ${normalizedAlias} already registered by ${existing.pluginId}`);
+                    }
+                    self.publicAliases.set(normalizedAlias, { pluginId, targetUrl });
+                }
+            },
+
             registerSocket(namespace, handlers) {
                 requirePerm('socket');
                 const ns = self.io.of(`/plugin/${pluginId}${namespace}`);
@@ -1339,7 +1645,14 @@ class PluginLoader {
 
             registerSidebarItem(item) {
                 const location = item.location || 'instance';
-                self._sidebarItems.push({ ...item, pluginId, location });
+                const entry = { ...item, pluginId, location };
+                const identity = entry.id || entry.view;
+                if (identity) {
+                    self._sidebarItems = self._sidebarItems.filter(existing =>
+                        !(existing.pluginId === pluginId && (existing.id || existing.view) === identity)
+                    );
+                }
+                self._sidebarItems.push(entry);
             },
 
             registerComponent(name, componentPath) {
@@ -1350,6 +1663,9 @@ class PluginLoader {
             },
 
             registerDashboardCard(name, componentName) {
+                self._dashboardCards = self._dashboardCards.filter(card =>
+                    !(card.pluginId === pluginId && (card.name === name || card.component === componentName))
+                );
                 self._dashboardCards.push({
                     name,
                     component: componentName,
@@ -1359,27 +1675,39 @@ class PluginLoader {
 
             registerSettings(schema) {
                 requirePerm('settings');
-                if (!schema || typeof schema !== 'object') {
-                    throw new Error('Settings schema must be an object');
-                }
+                const { schema: normalizedSchema, fieldMap } = normalizeSettingsSchema(schema);
                 const existingValues = self._loadPluginSettingsValues(pluginId);
+                const normalizedValues = normalizeSettingsValues(normalizedSchema, existingValues);
                 self._pluginSettings.set(pluginId, {
-                    schema,
-                    values: { ...schema.defaults, ...existingValues },
-                    pluginId
+                    schema: normalizedSchema,
+                    values: normalizedValues,
+                    pluginId,
+                    changeHandlers: new Set()
                 });
+                const emitChange = (payload) => self._notifySettingsChange(pluginId, payload);
                 return {
                     get(key) {
                         const settings = self._pluginSettings.get(pluginId);
                         if (!settings) return undefined;
-                        return key ? settings.values[key] : settings.values;
+                        return key ? settings.values[key] : { ...settings.values };
                     },
                     set(key, value) {
                         const settings = self._pluginSettings.get(pluginId);
                         if (!settings) return;
-                        settings.values[key] = value;
+                        let nextValue = value;
+                        const field = fieldMap.get(key);
+                        if (field) {
+                            const res = coerceSettingValue(field, value);
+                            if (!res.ok) throw new Error(`Invalid value for setting "${key}": ${res.error}`);
+                            nextValue = res.value;
+                        }
+                        const changed = settings.values[key] !== nextValue;
+                        if (!changed) return;
+                        settings.values[key] = nextValue;
                         self._savePluginSettingsValues(pluginId, settings.values);
-                        self._eventBus.emit(`settings:${pluginId}`, { key, value, pluginId });
+                        const payload = { key, value: nextValue, values: { ...settings.values }, changedKeys: [key], source: 'plugin', pluginId };
+                        self._eventBus.emit(`settings:${pluginId}`, payload);
+                        emitChange(payload);
                     },
                     getAll() {
                         const settings = self._pluginSettings.get(pluginId);
@@ -1389,15 +1717,38 @@ class PluginLoader {
                     reset(key) {
                         const settings = self._pluginSettings.get(pluginId);
                         if (!settings) return;
+                        const defaults = normalizedSchema.defaults || {};
                         if (key) {
-                            settings.values[key] = schema.defaults?.[key];
+                            const oldValue = settings.values[key];
+                            if (Object.prototype.hasOwnProperty.call(defaults, key)) settings.values[key] = defaults[key];
+                            else delete settings.values[key];
+                            const newValue = settings.values[key];
+                            self._savePluginSettingsValues(pluginId, settings.values);
+                            if (oldValue !== newValue) {
+                                const payload = { key, value: newValue, values: { ...settings.values }, changedKeys: [key], source: 'reset', pluginId };
+                                self._eventBus.emit(`settings:${pluginId}`, payload);
+                                emitChange(payload);
+                            }
                         } else {
-                            settings.values = { ...schema.defaults };
+                            const oldValues = settings.values;
+                            settings.values = { ...defaults };
+                            const changedKeys = Array.from(new Set([...Object.keys(oldValues), ...Object.keys(settings.values)]))
+                                .filter(k => oldValues[k] !== settings.values[k]);
+                            self._savePluginSettingsValues(pluginId, settings.values);
+                            const payload = { values: { ...settings.values }, changedKeys, source: 'reset', pluginId };
+                            self._eventBus.emit(`settings:${pluginId}`, payload);
+                            emitChange(payload);
                         }
-                        self._savePluginSettingsValues(pluginId, settings.values);
                     },
                     getSchema() {
-                        return schema;
+                        return normalizedSchema;
+                    },
+                    onChange(handler) {
+                        if (typeof handler !== 'function') throw new Error('Settings onChange handler must be a function');
+                        const settings = self._pluginSettings.get(pluginId);
+                        if (!settings) return () => {};
+                        settings.changeHandlers.add(handler);
+                        return () => settings.changeHandlers.delete(handler);
                     }
                 };
             },
@@ -1426,6 +1777,13 @@ class PluginLoader {
 
             getInstanceDir(instanceId) {
                 return self.getInstanceDir(instanceId);
+            },
+
+            getServerVersion(instanceId) {
+                const id = instanceId || self.getActiveInstanceId();
+                const state = self.options.instancesState ? (self.options.instancesState.get ? self.options.instancesState.get(id) : self.options.instancesState[id]) : null;
+                const instDir = self.getInstanceDir(id);
+                return getServerVersion(instDir, state);
             },
 
             getConfig() {
@@ -1475,16 +1833,17 @@ class PluginLoader {
                 },
                 withInstance(req, res, next) {
                     const id = (req.query && req.query.instanceId) || (req.body && req.body.instanceId) || (req.headers && req.headers['x-instance-id']) || self.getActiveInstanceId() || 'default';
-                    const instDir = self.getInstanceDir(id);
                     const instances = self.options.instanceConfig?.instances || self.options.instances || [];
                     const instConfig = instances.find(i => i.id === id);
-                    if (instDir && !fs.existsSync(instDir)) {
-                        try { fs.ensureDirSync(instDir); } catch (_) {}
+                    if (!instConfig) {
+                        return res.status(404).json({ error: 'Instance not found' });
                     }
+                    const instDir = self.getInstanceDir(id);
+                    if (!instDir) return res.status(404).json({ error: 'Instance not found' });
                     const state = self.options.instancesState ? (self.options.instancesState.get ? self.options.instancesState.get(id) : self.options.instancesState[id]) : null;
                     req.instanceId = id;
                     req.instDir = instDir;
-                    req.instance = instConfig || { id, dir: instDir };
+                    req.instance = instConfig;
                     req.instState = state || { process: null, onlinePlayers: new Set(), logHistory: [] };
                     next();
                 }
@@ -1777,6 +2136,7 @@ class PluginLoader {
                 let abortController = new AbortController();
                 let taskStatus = 'idle';
                 let startPromise = null;
+                let runSeq = 0;
 
                 const taskHandle = {
                     name,
@@ -1802,14 +2162,17 @@ class PluginLoader {
                             return;
                         }
                         abortController = new AbortController();
+                        const seq = ++runSeq;
                         taskStatus = 'running';
                         tasks.get(name).status = 'running';
                         startPromise = (async () => {
                             try {
                                 await options.run(abortController.signal, ...args);
+                                if (seq !== runSeq) return;
                                 taskStatus = 'completed';
                                 if (tasks.get(name)) tasks.get(name).status = 'completed';
                             } catch (e) {
+                                if (seq !== runSeq) return;
                                 if (e.name === 'AbortError') {
                                     taskStatus = 'stopped';
                                     if (tasks.get(name)) tasks.get(name).status = 'stopped';
@@ -1826,7 +2189,7 @@ class PluginLoader {
                                     self._recordPluginError(pluginId, `task:${name}`, e);
                                 }
                             } finally {
-                                startPromise = null;
+                                if (seq === runSeq) startPromise = null;
                             }
                         })();
                         return startPromise;
@@ -1841,22 +2204,24 @@ class PluginLoader {
                     async restart(...args) {
                         this.resetCircuit();
                         if (taskStatus === 'running' || taskStatus === 'stopping') {
+                            const timeoutMs = Math.max(100, Number(options.stopTimeoutMs) || 5000);
                             this.stop();
-                            if (startPromise) {
-                                try { await startPromise; } catch (e) { /* ignore */ }
+                            const deadline = Date.now() + timeoutMs;
+                            while (taskStatus === 'running' || taskStatus === 'stopping') {
+                                if (Date.now() >= deadline) {
+                                    console.warn(`[PluginLoader] Task "${taskName}" did not stop within ${timeoutMs}ms during restart; forcing restart.`);
+                                    runSeq++;
+                                    taskStatus = 'stopped';
+                                    if (tasks.get(name)) tasks.get(name).status = 'stopped';
+                                    startPromise = null;
+                                    break;
+                                }
+                                await new Promise(resolve => setTimeout(resolve, 50));
                             }
-                            await new Promise(resolve => {
-                                const check = () => {
-                                    if (taskStatus !== 'running' && taskStatus !== 'stopping') {
-                                        resolve();
-                                    } else {
-                                        setTimeout(check, 50);
-                                    }
-                                };
-                                setTimeout(check, 50);
-                            });
                         }
-                        return this.start(...args);
+                        // restart 在旧任务停止/超时并启动新任务后立即返回，不等待新任务整个生命周期结束
+                        this.start(...args);
+                        return Promise.resolve();
                     }
                 };
 
@@ -2054,13 +2419,37 @@ class PluginLoader {
         return result;
     }
 
+    _notifySettingsChange(pluginId, payload) {
+        const settings = this._pluginSettings.get(pluginId);
+        if (!settings || !settings.changeHandlers) return;
+        for (const handler of Array.from(settings.changeHandlers)) {
+            try {
+                const ret = handler(payload);
+                if (ret && typeof ret.catch === 'function') {
+                    ret.catch(err => { try { this._recordPluginError(pluginId, 'settingsChange', err); } catch (_) {} });
+                }
+            } catch (err) {
+                try { this._recordPluginError(pluginId, 'settingsChange', err); } catch (_) {}
+            }
+        }
+    }
+
     updatePluginSettings(pluginId, values) {
         const settings = this._pluginSettings.get(pluginId);
         if (!settings) return false;
-        settings.values = { ...settings.values, ...values };
+        const validation = validateSettingsPatch(settings.schema, values);
+        if (!validation.ok) return { success: false, error: validation.error };
+        const nextValues = { ...settings.values, ...validation.updates };
+        const changedKeys = Object.keys(validation.updates).filter(k => settings.values[k] !== validation.updates[k]);
+        if (changedKeys.length === 0) {
+            return { success: true, values: { ...settings.values }, changedKeys: [] };
+        }
+        settings.values = nextValues;
         this._savePluginSettingsValues(pluginId, settings.values);
-        this._eventBus.emit(`settings:${pluginId}`, { values: settings.values, pluginId });
-        return true;
+        const payload = { values: { ...settings.values }, changedKeys, source: 'panel', pluginId };
+        this._eventBus.emit(`settings:${pluginId}`, payload);
+        this._notifySettingsChange(pluginId, payload);
+        return { success: true, values: { ...settings.values }, changedKeys };
     }
 
     static getLocalizedValue(field, lang) {

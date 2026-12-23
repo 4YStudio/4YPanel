@@ -15,6 +15,38 @@ const multer = require('multer');
 const axios = require('axios');
 const { adaptCommand, normalizeMinecraftLogLine, getServerVersion } = require('./mc-compat.js');
 
+function sanitizeScrollId(raw) {
+    if (typeof raw !== 'string') return null;
+    const id = raw.trim();
+    if (!id || id === '.' || id === '..' || id.startsWith('.') || id.length > 128) return null;
+    if (/[\/\\\0]/.test(id)) return null;
+    if (id !== path.basename(id)) return null;
+    return id;
+}
+
+function isPathWithin(target, parent, allowEqual = false) {
+    const rel = path.relative(path.resolve(parent), path.resolve(target));
+    if (rel === '') return allowEqual;
+    return !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function extractZipSafely(zip, destDir) {
+    const base = path.resolve(destDir);
+    for (const entry of zip.getEntries()) {
+        const rawName = String(entry.entryName || '');
+        if (!rawName || rawName.includes('\0')) throw new Error('ZIP 包含非法条目路径');
+        const normalized = rawName.replace(/\\/g, '/');
+        if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) {
+            throw new Error(`ZIP 包含绝对路径条目: ${rawName}`);
+        }
+        const target = path.resolve(base, normalized);
+        if (!isPathWithin(target, base, true)) {
+            throw new Error(`ZIP 包含路径穿越条目: ${rawName}`);
+        }
+    }
+    zip.extractAllTo(destDir, true);
+}
+
 /**
  * 卷轴系统实例级默认设置
  * commandFeedback:
@@ -300,6 +332,7 @@ class ScrollEngine {
                     playerQuit: new Set(),
                     chat: new Set(),
                     death: new Set(),
+                    advancement: new Set(),
                     log: new Set(),
                     serverStart: new Set(),
                     serverStop: new Set()
@@ -398,6 +431,9 @@ class ScrollEngine {
      * 读取指定实例卷轴的 manifest
      */
     readManifest(instanceId, scrollId) {
+        const safeId = sanitizeScrollId(scrollId);
+        if (!safeId) return null;
+        scrollId = safeId;
         const holder = this.getOrCreateHolder(instanceId);
         const manifestPath = path.join(holder.scrollsDir, scrollId, 'scroll.json');
         if (!fs.existsSync(manifestPath)) return null;
@@ -413,20 +449,64 @@ class ScrollEngine {
      * 保存指定实例卷轴的 manifest
      */
     saveManifest(instanceId, scrollId, manifest) {
+        const safeId = sanitizeScrollId(scrollId);
+        if (!safeId) throw new Error('无效的卷轴 ID');
+        scrollId = safeId;
         const holder = this.getOrCreateHolder(instanceId);
         const manifestPath = path.join(holder.scrollsDir, scrollId, 'scroll.json');
         fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
     }
 
     /**
+     * 合并卷轴配置默认值（兼容 configSchema 对象/数组两种格式，以及旧版无 config 字段的卷轴清单）
+     */
+    applyConfigDefaults(manifest) {
+        if (!manifest || typeof manifest !== 'object') return manifest;
+        const schema = manifest.configSchema;
+        const config = (manifest.config && typeof manifest.config === 'object' && !Array.isArray(manifest.config))
+            ? { ...manifest.config }
+            : {};
+        const fields = [];
+        if (Array.isArray(schema)) {
+            for (const item of schema) {
+                if (item && typeof item === 'object' && item.key) fields.push({ key: item.key, ...item });
+            }
+        } else if (schema && typeof schema === 'object') {
+            for (const [key, def] of Object.entries(schema)) {
+                if (def && typeof def === 'object' && !Array.isArray(def)) fields.push({ key, ...def });
+                else fields.push({ key, type: typeof def === 'boolean' ? 'boolean' : (typeof def === 'number' ? 'number' : 'text'), default: def });
+            }
+        }
+        for (const field of fields) {
+            if (config[field.key] === undefined && field.default !== undefined) {
+                config[field.key] = field.default;
+            }
+            // 兼容旧版配置中布尔/数字被保存为字符串的情况
+            if (field.type === 'boolean' && typeof config[field.key] === 'string') {
+                const v = config[field.key].trim().toLowerCase();
+                if (v === 'true' || v === '1' || v === 'on') config[field.key] = true;
+                else if (v === 'false' || v === '0' || v === 'off') config[field.key] = false;
+            } else if (field.type === 'number' && typeof config[field.key] === 'string' && config[field.key].trim() !== '' && Number.isFinite(Number(config[field.key]))) {
+                config[field.key] = Number(config[field.key]);
+            }
+        }
+        manifest.config = config;
+        return manifest;
+    }
+
+    /**
      * 加载并运行指定实例下的一个卷轴
      */
     async loadScroll(instanceId, scrollId) {
+        const safeId = sanitizeScrollId(scrollId);
+        if (!safeId) throw new Error('无效的卷轴 ID');
+        scrollId = safeId;
         const holder = this.getOrCreateHolder(instanceId);
         this.unloadScroll(instanceId, scrollId); // 先清理旧实例资源
 
         const manifest = this.readManifest(instanceId, scrollId);
         if (!manifest) return null;
+        this.applyConfigDefaults(manifest);
 
         const entryPath = path.join(holder.scrollsDir, scrollId, 'index.js');
         if (!fs.existsSync(entryPath)) {
@@ -449,8 +529,11 @@ class ScrollEngine {
 
         if (manifest.enabled !== false) {
             try {
-                // 清理 require 缓存实现热重载
-                delete require.cache[require.resolve(entryPath)];
+                // 清理该卷轴目录下的 require 缓存实现热重载
+                const scrollDirPrefix = path.join(holder.scrollsDir, scrollId) + path.sep;
+                for (const key of Object.keys(require.cache)) {
+                    if (key === entryPath || key.startsWith(scrollDirPrefix)) delete require.cache[key];
+                }
                 const scrollFunc = require(entryPath);
                 if (typeof scrollFunc === 'function') {
                     const scrollExports = await scrollFunc(context);
@@ -464,6 +547,20 @@ class ScrollEngine {
             } catch (err) {
                 record.active = false;
                 record.error = err.message;
+                // 启动失败时清理已注册的定时器与监听，避免残留
+                if (record.timers) {
+                    for (const timer of record.timers) {
+                        clearInterval(timer);
+                        clearTimeout(timer);
+                    }
+                    record.timers.clear();
+                }
+                if (record.listeners) {
+                    for (const { event, handler } of record.listeners) {
+                        if (holder.eventListeners[event]) holder.eventListeners[event].delete(handler);
+                    }
+                    record.listeners = [];
+                }
                 console.error(`[ScrollEngine:${instanceId}] 卷轴 [${scrollId}] 运行抛出异常:`, err);
             }
         }
@@ -475,6 +572,9 @@ class ScrollEngine {
      * 停用并卸载指定实例下的一个卷轴（清理该卷轴在当前实例下的所有定时器与监听）
      */
     unloadScroll(instanceId, scrollId) {
+        const safeId = sanitizeScrollId(scrollId);
+        if (!safeId) return;
+        scrollId = safeId;
         const holder = this.instanceHolders.get(instanceId);
         if (!holder) return;
 
@@ -484,10 +584,13 @@ class ScrollEngine {
         // 0. 执行卷轴自定义销毁清理钩子（destroy / cleanup）
         if (record.exports) {
             try {
-                if (typeof record.exports.destroy === 'function') {
-                    record.exports.destroy();
-                } else if (typeof record.exports === 'function') {
-                    record.exports();
+                const cleanupResult = typeof record.exports.destroy === 'function'
+                    ? record.exports.destroy()
+                    : (typeof record.exports === 'function' ? record.exports() : null);
+                if (cleanupResult && typeof cleanupResult.catch === 'function') {
+                    cleanupResult.catch(err => {
+                        console.error(`[ScrollEngine:${instanceId}] 卷轴 [${scrollId}] 异步卸载钩子执行异常:`, err);
+                    });
                 }
             } catch (err) {
                 console.error(`[ScrollEngine:${instanceId}] 卷轴 [${scrollId}] 卸载钩子执行异常:`, err);
@@ -561,17 +664,50 @@ class ScrollEngine {
 
         const saveStorage = () => {
             try {
-                fs.writeFileSync(storageFile, JSON.stringify(storageCache || {}, null, 2), 'utf8');
-            } catch {}
+                fs.mkdirSync(path.dirname(storageFile), { recursive: true });
+                const tmpFile = `${storageFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+                fs.writeFileSync(tmpFile, JSON.stringify(storageCache || {}, null, 2), 'utf8');
+                fs.renameSync(tmpFile, storageFile);
+            } catch (e) {
+                try { /* best effort cleanup handled below */ } catch (_) {}
+            }
+        };
+
+        const formatLogArg = (arg) => {
+            if (typeof arg === 'string') return arg;
+            try {
+                return JSON.stringify(arg);
+            } catch (_) {
+                return String(arg);
+            }
+        };
+
+        const logHandlerError = (event, err) => {
+            const message = err && err.stack ? err.stack : (err && err.message ? err.message : String(err));
+            console.error(`[Scroll:${instanceId}:${scrollId}] 事件 ${event} 处理器异常:`, err);
+            if (self.appendLog) {
+                const name = (manifest && (manifest.name?.zh || manifest.name)) || scrollId;
+                self.appendLog(instanceId, `[卷轴:${name}] [错误] ${event} 处理器异常: ${message}\n`);
+            }
         };
 
         const addListener = (event, handler) => {
             if (!holder.eventListeners[event]) holder.eventListeners[event] = new Set();
-            holder.eventListeners[event].add(handler);
+            const wrapped = (payload) => {
+                try {
+                    const ret = handler(payload);
+                    if (ret && typeof ret.catch === 'function') {
+                        ret.catch(err => logHandlerError(event, err));
+                    }
+                } catch (err) {
+                    logHandlerError(event, err);
+                }
+            };
+            holder.eventListeners[event].add(wrapped);
             const listeners = recordListeners();
-            if (listeners) listeners.push({ event, handler });
+            if (listeners) listeners.push({ event, handler: wrapped });
             return () => {
-                if (holder.eventListeners[event]) holder.eventListeners[event].delete(handler);
+                if (holder.eventListeners[event]) holder.eventListeners[event].delete(wrapped);
             };
         };
 
@@ -583,7 +719,7 @@ class ScrollEngine {
 
             logger: {
                 info: (...args) => {
-                    const msg = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ');
+                    const msg = args.map(formatLogArg).join(' ');
                     console.log(`[Scroll:${instanceId}:${scrollId}]`, msg);
                     if (self.appendLog) {
                         const name = (manifest && (manifest.name?.zh || manifest.name)) || scrollId;
@@ -591,7 +727,7 @@ class ScrollEngine {
                     }
                 },
                 warn: (...args) => {
-                    const msg = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ');
+                    const msg = args.map(formatLogArg).join(' ');
                     console.warn(`[Scroll:${instanceId}:${scrollId}]`, msg);
                     if (self.appendLog) {
                         const name = (manifest && (manifest.name?.zh || manifest.name)) || scrollId;
@@ -599,7 +735,7 @@ class ScrollEngine {
                     }
                 },
                 error: (...args) => {
-                    const msg = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ');
+                    const msg = args.map(formatLogArg).join(' ');
                     console.error(`[Scroll:${instanceId}:${scrollId}]`, msg);
                     if (self.appendLog) {
                         const name = (manifest && (manifest.name?.zh || manifest.name)) || scrollId;
@@ -609,8 +745,11 @@ class ScrollEngine {
             },
 
             sleep: (ms) => new Promise(resolve => {
-                const timer = setTimeout(resolve, ms);
                 const timers = recordTimers();
+                const timer = setTimeout(() => {
+                    if (timers) timers.delete(timer);
+                    resolve();
+                }, Math.max(0, Number(ms) || 0));
                 if (timers) timers.add(timer);
             }),
 
@@ -619,22 +758,54 @@ class ScrollEngine {
             onPlayerQuit: (handler) => addListener('playerQuit', handler),
             onChat: (handler) => addListener('chat', handler),
             onDeath: (handler) => addListener('death', handler),
+            onAdvancement: (handler) => addListener('advancement', handler),
             onLog: (handler) => addListener('log', handler),
             onServerStart: (handler) => addListener('serverStart', handler),
             onServerStop: (handler) => addListener('serverStop', handler),
 
             // 定时任务调度（精准作用于当前实例）
             schedule: (intervalMs, taskFn) => {
+                if (typeof taskFn !== 'function') throw new Error('scroll.schedule 需要一个任务函数');
+                const ms = Math.max(10, Number(intervalMs) || 1000);
                 const timer = setInterval(() => {
                     try {
-                        taskFn(instanceId);
+                        const ret = taskFn(instanceId);
+                        if (ret && typeof ret.catch === 'function') {
+                            ret.catch(err => logHandlerError('schedule', err));
+                        }
                     } catch (err) {
-                        console.error(`[Scroll:${instanceId}:${scrollId}] 定时任务执行失败:`, err);
+                        logHandlerError('schedule', err);
                     }
-                }, intervalMs);
+                }, ms);
                 const timers = recordTimers();
                 if (timers) timers.add(timer);
-                return () => clearInterval(timer);
+                return () => {
+                    clearInterval(timer);
+                    if (timers) timers.delete(timer);
+                };
+            },
+
+            // 一次性延迟任务（与 schedule 一样绑定卷轴生命周期，支持取消）
+            scheduleOnce: (delayMs, taskFn) => {
+                if (typeof taskFn !== 'function') throw new Error('scroll.scheduleOnce 需要一个任务函数');
+                const ms = Math.max(0, Number(delayMs) || 0);
+                const timers = recordTimers();
+                const timer = setTimeout(() => {
+                    if (timers) timers.delete(timer);
+                    try {
+                        const ret = taskFn(instanceId);
+                        if (ret && typeof ret.catch === 'function') {
+                            ret.catch(err => logHandlerError('scheduleOnce', err));
+                        }
+                    } catch (err) {
+                        logHandlerError('scheduleOnce', err);
+                    }
+                }, ms);
+                if (timers) timers.add(timer);
+                return () => {
+                    clearTimeout(timer);
+                    if (timers) timers.delete(timer);
+                };
             },
 
             // 命令发送：默认直接下发给当前所属实例
@@ -668,10 +839,10 @@ class ScrollEngine {
 
                 self.sendCommand(iid, `title ${player} times ${fadeIn} ${stay} ${fadeOut}`);
                 if (subtitle) {
-                    self.sendCommand(iid, `title ${player} subtitle {"text":"${subtitle}","color":"yellow"}`);
+                    self.sendCommand(iid, `title ${player} subtitle ${JSON.stringify({ text: String(subtitle), color: 'yellow' })}`);
                 }
                 if (title) {
-                    self.sendCommand(iid, `title ${player} title {"text":"${title}","color":"${color}","bold":true}`);
+                    self.sendCommand(iid, `title ${player} title ${JSON.stringify({ text: String(title), color, bold: true })}`);
                 }
             },
 
@@ -717,6 +888,13 @@ class ScrollEngine {
                 delete: (key) => {
                     const cache = loadStorage();
                     delete cache[key];
+                    saveStorage();
+                },
+                has: (key) => Object.prototype.hasOwnProperty.call(loadStorage(), key),
+                keys: () => Object.keys(loadStorage()),
+                getAll: () => ({ ...loadStorage() }),
+                clear: () => {
+                    storageCache = {};
                     saveStorage();
                 }
             }
@@ -781,14 +959,25 @@ class ScrollEngine {
                 continue; // 聊天内容不参与死亡判定，避免玩家在聊天中伪造死亡消息
             }
 
+            // 成就/进度广播（支持 26.x 归一化日志与中英文客户端文本）
+            const advMatch = body.match(/^([a-zA-Z0-9_.-]+)\s+(?:has made the advancement|has completed the challenge|has reached the goal|完成了进度|达成了进度|完成了挑战|达成了目标)\s*(?:\[([^\]]+)\]|(.+))?$/i);
+            if (advMatch) {
+                const advPlayer = advMatch[1];
+                const advName = (advMatch[2] || advMatch[3] || '').trim();
+                for (const handler of holder.eventListeners.advancement) {
+                    try { handler({ instanceId, player: advPlayer, advancement: advName, raw: line }); } catch (e) {}
+                }
+                continue;
+            }
+
             let player = null;
             let deathReason = null;
-            const deathMatch = body.match(/^([a-zA-Z0-9_.-]+)\s+((?:was\s+|died\b|fell\s+|blew\s+up\b|burned\s+to\s+death\b|drowned\b|suffocated\b|starved\s+to\s+death\b|froze\s+to\s+death\b|hit\s+the\s+ground\b|experienced\s+kinetic\b|walked\s+into\b|tried\s+to\s+swim\b|discovered\s+the\s+floor\b|withered\b|succumbed\b).*)$/i);
+            const deathMatch = body.match(/^([a-zA-Z0-9_.-]+)\s+((?:was\s+|died\b|fell\s+|blew\s+up\b|burned\b|drowned\b|suffocated\b|starved\b|froze\b|hit\s+the\s+ground\b|experienced\s+kinetic\b|walked\s+into\b|tried\s+to\s+swim\b|discovered\s+the\s+floor\b|withered\b|succumbed\b|went\s+up\s+in\s+flames\b|went\s+off\s+with\s+a\s+bang\b|left\s+the\s+confines\b|squished\b|pricked\b|poked\b|crammed\b|roasted\b|frozen\b|speared\b|pummeled\b|squashed\b|skewered\b|obliterated\b|stung\b|struck\b|smote\b|slain\b|killed\b|crashed\b|dehydrated\b).*)$/i);
             if (deathMatch) {
                 player = deathMatch[1];
                 deathReason = deathMatch[2].trim();
             } else {
-                const cnDeath = body.match(/^([a-zA-Z0-9_.-]+)\s+((?:被|摔死|溺死|烧死|被射杀|被炸死|在墙里窒息|从高处摔落|饿死|冻死|窒息).*)$/);
+                const cnDeath = body.match(/^([a-zA-Z0-9_.-]+)\s+((?:被|摔死|溺死|烧死|被射杀|被炸死|在墙里窒息|从高处摔落|饿死|冻死|窒息|烧焦|烤死|挤死|刺死|蛰死|被砸死).*)$/);
                 if (cnDeath) {
                     player = cnDeath[1];
                     deathReason = cnDeath[2].trim();
@@ -845,12 +1034,12 @@ class ScrollEngine {
     /**
      * 玩家加入事件分发（按 instanceId 隔离）
      */
-    handlePlayerJoin(instanceId, player) {
+    handlePlayerJoin(instanceId, player, raw) {
         const holder = this.instanceHolders.get(instanceId);
         if (!holder) return;
 
         for (const handler of holder.eventListeners.playerJoin) {
-            try { handler({ instanceId, player }); } catch (e) {
+            try { handler({ instanceId, player, raw: raw || '' }); } catch (e) {
                 console.error(`[ScrollEngine:${instanceId}] 执行 playerJoin 钩子失败:`, e);
             }
         }
@@ -859,12 +1048,12 @@ class ScrollEngine {
     /**
      * 玩家退出事件分发（按 instanceId 隔离）
      */
-    handlePlayerQuit(instanceId, player) {
+    handlePlayerQuit(instanceId, player, raw) {
         const holder = this.instanceHolders.get(instanceId);
         if (!holder) return;
 
         for (const handler of holder.eventListeners.playerQuit) {
-            try { handler({ instanceId, player }); } catch (e) {
+            try { handler({ instanceId, player, raw: raw || '' }); } catch (e) {
                 console.error(`[ScrollEngine:${instanceId}] 执行 playerQuit 钩子失败:`, e);
             }
         }
@@ -909,16 +1098,17 @@ class ScrollEngine {
     /**
      * 注册 REST API 路由 (集成 withInstance 中间件)
      */
-    registerRoutes(app, requireAuth, withInstance) {
+    registerRoutes(app, requireAuth, withInstance, requirePermission) {
         const router = require('express').Router();
+        const scrollGuard = (typeof requirePermission === 'function') ? requirePermission('instance.properties') : requireAuth;
 
         // 1. 获取当前实例的所有卷轴
-        router.get('/', requireAuth, withInstance, (req, res) => {
+        router.get('/', scrollGuard, withInstance, (req, res) => {
             res.json({ scrolls: this.getAllScrolls(req.instanceId) });
         });
 
         // 1.1 获取当前实例的卷轴系统设置（含运行时状态）
-        router.get('/settings', requireAuth, withInstance, (req, res) => {
+        router.get('/settings', scrollGuard, withInstance, (req, res) => {
             res.json({
                 settings: this.getInstanceSettings(req.instanceId),
                 runtime: this.getFeedbackRuntime(req.instanceId)
@@ -926,7 +1116,7 @@ class ScrollEngine {
         });
 
         // 1.2 更新当前实例的卷轴系统设置，并在服务器运行时立即生效
-        router.post('/settings', requireAuth, withInstance, (req, res) => {
+        router.post('/settings', scrollGuard, withInstance, (req, res) => {
             const body = req.body || {};
             if (body.commandFeedback !== undefined && !VALID_FEEDBACK_MODES.includes(body.commandFeedback)) {
                 return res.status(400).json({ error: '不支持的指令反馈策略' });
@@ -949,8 +1139,9 @@ class ScrollEngine {
         });
 
         // 2. 切换当前实例指定卷轴的启用状态
-        router.post('/:id/toggle', requireAuth, withInstance, async (req, res) => {
-            const { id } = req.params;
+        router.post('/:id/toggle', scrollGuard, withInstance, async (req, res) => {
+            const id = sanitizeScrollId(req.params.id);
+            if (!id) return res.status(400).json({ error: '无效的卷轴 ID' });
             const manifest = this.readManifest(req.instanceId, id);
             if (!manifest) return res.status(404).json({ error: '卷轴不存在' });
 
@@ -958,10 +1149,14 @@ class ScrollEngine {
             manifest.enabled = enabled;
             this.saveManifest(req.instanceId, id, manifest);
 
-            if (enabled) {
-                await this.loadScroll(req.instanceId, id);
-            } else {
-                this.unloadScroll(req.instanceId, id);
+            try {
+                if (enabled) {
+                    await this.loadScroll(req.instanceId, id);
+                } else {
+                    this.unloadScroll(req.instanceId, id);
+                }
+            } catch (err) {
+                return res.status(500).json({ error: err.message });
             }
 
             // 智能模式下跟随卷轴增减动态调整指令反馈策略
@@ -971,8 +1166,9 @@ class ScrollEngine {
         });
 
         // 3. 修改当前实例指定卷轴的配置
-        router.post('/:id/config', requireAuth, withInstance, async (req, res) => {
-            const { id } = req.params;
+        router.post('/:id/config', scrollGuard, withInstance, async (req, res) => {
+            const id = sanitizeScrollId(req.params.id);
+            if (!id) return res.status(400).json({ error: '无效的卷轴 ID' });
             const manifest = this.readManifest(req.instanceId, id);
             if (!manifest) return res.status(404).json({ error: '卷轴不存在' });
 
@@ -981,18 +1177,26 @@ class ScrollEngine {
 
             // 热重载使配置即时生效
             if (manifest.enabled !== false) {
-                await this.loadScroll(req.instanceId, id);
+                try {
+                    await this.loadScroll(req.instanceId, id);
+                } catch (err) {
+                    return res.status(500).json({ error: '配置已保存但载入失败: ' + err.message });
+                }
             }
 
             res.json({ success: true, config: manifest.config });
         });
 
         // 4. 获取卷轴代码
-        router.get('/:id/code', requireAuth, withInstance, (req, res) => {
-            const { id } = req.params;
+        router.get('/:id/code', scrollGuard, withInstance, (req, res) => {
+            const id = sanitizeScrollId(req.params.id);
+            if (!id) return res.status(400).json({ error: '无效的卷轴 ID' });
             const holder = this.getOrCreateHolder(req.instanceId);
             const entryPath = path.join(holder.scrollsDir, id, 'index.js');
             const manifestPath = path.join(holder.scrollsDir, id, 'scroll.json');
+            if (!isPathWithin(entryPath, holder.scrollsDir) || !isPathWithin(manifestPath, holder.scrollsDir)) {
+                return res.status(400).json({ error: '无效的卷轴路径' });
+            }
             if (!fs.existsSync(entryPath)) return res.status(404).json({ error: '卷轴代码不存在' });
 
             const code = fs.readFileSync(entryPath, 'utf8');
@@ -1004,11 +1208,15 @@ class ScrollEngine {
         });
 
         // 5. 保存卷轴代码并热重载
-        router.post('/:id/code', requireAuth, withInstance, async (req, res) => {
-            const { id } = req.params;
+        router.post('/:id/code', scrollGuard, withInstance, async (req, res) => {
+            const id = sanitizeScrollId(req.params.id);
+            if (!id) return res.status(400).json({ error: '无效的卷轴 ID' });
             const holder = this.getOrCreateHolder(req.instanceId);
             const entryPath = path.join(holder.scrollsDir, id, 'index.js');
             const manifestPath = path.join(holder.scrollsDir, id, 'scroll.json');
+            if (!isPathWithin(entryPath, holder.scrollsDir) || !isPathWithin(manifestPath, holder.scrollsDir)) {
+                return res.status(400).json({ error: '无效的卷轴路径' });
+            }
             const { code, manifestStr } = req.body;
 
             if (typeof code === 'string') {
@@ -1032,11 +1240,13 @@ class ScrollEngine {
         });
 
         // 6. 删除当前实例下的卷轴
-        router.post('/:id/delete', requireAuth, withInstance, (req, res) => {
-            const { id } = req.params;
+        router.post('/:id/delete', scrollGuard, withInstance, (req, res) => {
+            const id = sanitizeScrollId(req.params.id);
+            if (!id) return res.status(400).json({ error: '无效的卷轴 ID' });
             this.unloadScroll(req.instanceId, id);
             const holder = this.getOrCreateHolder(req.instanceId);
             const targetDir = path.join(holder.scrollsDir, id);
+            if (!isPathWithin(targetDir, holder.scrollsDir)) return res.status(400).json({ error: '无效的卷轴路径' });
             if (fs.existsSync(targetDir)) {
                 fs.rmSync(targetDir, { recursive: true, force: true });
             }
@@ -1045,11 +1255,13 @@ class ScrollEngine {
         });
 
         // 7. 导出当前实例下的卷轴为 ZIP
-        router.get('/:id/export', requireAuth, withInstance, (req, res) => {
+        router.get('/:id/export', scrollGuard, withInstance, (req, res) => {
             try {
-                const { id } = req.params;
+                const id = sanitizeScrollId(req.params.id);
+                if (!id) return res.status(400).json({ error: '无效的卷轴 ID' });
                 const holder = this.getOrCreateHolder(req.instanceId);
                 const targetDir = path.join(holder.scrollsDir, id);
+                if (!isPathWithin(targetDir, holder.scrollsDir)) return res.status(400).json({ error: '无效的卷轴路径' });
                 if (!fs.existsSync(targetDir)) {
                     return res.status(404).json({ error: '卷轴目录不存在' });
                 }
@@ -1069,7 +1281,7 @@ class ScrollEngine {
         // 8. 上传本地 ZIP 卷轴并解析 (第一阶段：解析元数据与预览)
         const scrollUpload = multer({ dest: this.tmpUploadDir });
 
-        router.post('/upload', requireAuth, withInstance, scrollUpload.single('scroll'), async (req, res) => {
+        router.post('/upload', scrollGuard, withInstance, scrollUpload.single('scroll'), async (req, res) => {
             if (!req.file) return res.status(400).json({ error: '未接收到上传的文件' });
 
             try {
@@ -1080,14 +1292,14 @@ class ScrollEngine {
                 }
 
                 const meta = JSON.parse(manifestEntry.getData().toString('utf8'));
-                const scrollId = meta.id;
-                if (!scrollId) throw new Error('scroll.json 中缺少有效 id');
+                const scrollId = sanitizeScrollId(meta.id);
+                if (!scrollId) throw new Error('scroll.json 中缺少有效的 id（不能包含路径字符或以 . 开头）');
 
-                // 解压到临时目录以备预览和二次确认安装
+                // 解压到临时目录以备预览和二次确认安装（防止 Zip Slip）
                 const tempDirName = `scroll_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
                 const tempDir = path.join(this.tmpUploadDir, tempDirName);
                 fs.mkdirSync(tempDir, { recursive: true });
-                zip.extractAllTo(tempDir, true);
+                extractZipSafely(zip, tempDir);
 
                 // 检查是否为已有卷轴更新
                 const holder = this.getOrCreateHolder(req.instanceId);
@@ -1119,15 +1331,16 @@ class ScrollEngine {
         });
 
         // 8.1 确认安装卷轴 (第二阶段：正式部署到实例并热加载)
-        router.post('/install-confirm', requireAuth, withInstance, async (req, res) => {
+        router.post('/install-confirm', scrollGuard, withInstance, async (req, res) => {
             try {
-                const { tempDir, scrollId } = req.body;
-                if (!tempDir || !scrollId) return res.status(400).json({ error: '缺少必要安装信息' });
+                const safeScrollId = sanitizeScrollId(req.body.scrollId);
+                const { tempDir } = req.body;
+                if (!tempDir || !safeScrollId) return res.status(400).json({ error: '缺少必要安装信息或卷轴 ID 非法' });
 
-                // 安全路径校验：tempDir 必须在 tmpUploadDir 内部
+                // 安全路径校验：tempDir 必须在 tmpUploadDir 内部，且 scrollId 不能逃出实例卷轴目录
                 const resolvedTempDir = path.resolve(tempDir);
                 const resolvedTmpUpload = path.resolve(this.tmpUploadDir);
-                if (!resolvedTempDir.startsWith(resolvedTmpUpload) || resolvedTempDir === resolvedTmpUpload) {
+                if (!isPathWithin(resolvedTempDir, resolvedTmpUpload)) {
                     return res.status(400).json({ error: '非法的临时部署路径' });
                 }
 
@@ -1135,8 +1348,22 @@ class ScrollEngine {
                     return res.status(400).json({ error: '安装临时文件已失效，请重新上传' });
                 }
 
+                try {
+                    const tempManifestPath = path.join(resolvedTempDir, 'scroll.json');
+                    if (fs.existsSync(tempManifestPath)) {
+                        const tempManifest = JSON.parse(fs.readFileSync(tempManifestPath, 'utf8'));
+                        if (tempManifest && tempManifest.id !== undefined && sanitizeScrollId(tempManifest.id) !== safeScrollId) {
+                            return res.status(400).json({ error: '卷轴 ID 与临时清单不一致' });
+                        }
+                    }
+                } catch (_) { }
+
                 const holder = this.getOrCreateHolder(req.instanceId);
-                const targetDir = path.join(holder.scrollsDir, scrollId);
+                const targetDir = path.join(holder.scrollsDir, safeScrollId);
+                if (!isPathWithin(targetDir, holder.scrollsDir)) {
+                    return res.status(400).json({ error: '非法的卷轴部署路径' });
+                }
+                const scrollId = safeScrollId;
 
                 // 如果存在旧版本，先卸载并清理
                 if (fs.existsSync(targetDir)) {
@@ -1167,27 +1394,31 @@ class ScrollEngine {
         });
 
         // 9. 远程或在线商店一键安装卷轴至当前实例
-        router.post('/install-remote', requireAuth, withInstance, async (req, res) => {
+        router.post('/install-remote', scrollGuard, withInstance, async (req, res) => {
             try {
-                const { id, downloadUrl } = req.body;
-                if (!id) return res.status(400).json({ error: '缺少卷轴 ID' });
+                const safeId = sanitizeScrollId(req.body.id);
+                const { downloadUrl } = req.body;
+                if (!safeId) return res.status(400).json({ error: '缺少卷轴 ID 或 ID 非法' });
+                const id = safeId;
 
                 let zipBuffer = null;
-                const localZip = path.join(this.projectRoot, 'docs', 'scrolls_shop', `${id}.zip`);
+                const docsRoot = path.resolve(this.projectRoot, 'docs');
+                const localZip = path.resolve(docsRoot, 'scrolls_shop', `${id}.zip`);
 
-                if (fs.existsSync(localZip)) {
+                if (isPathWithin(localZip, docsRoot) && fs.existsSync(localZip)) {
                     zipBuffer = fs.readFileSync(localZip);
-                } else if (downloadUrl) {
+                } else if (typeof downloadUrl === 'string' && downloadUrl) {
                     if (downloadUrl.startsWith('./') || downloadUrl.startsWith('/')) {
-                        const localRelPath = path.join(this.projectRoot, 'docs', downloadUrl.replace(/^\.\//, ''));
-                        if (fs.existsSync(localRelPath)) {
+                        const rel = downloadUrl.replace(/^\.?\//, '');
+                        const localRelPath = path.resolve(docsRoot, rel);
+                        if (isPathWithin(localRelPath, docsRoot) && fs.existsSync(localRelPath)) {
                             zipBuffer = fs.readFileSync(localRelPath);
                         }
-                    }
-
-                    if (!zipBuffer && (downloadUrl.startsWith('http://') || downloadUrl.startsWith('https://'))) {
+                    } else if (downloadUrl.startsWith('http://') || downloadUrl.startsWith('https://')) {
                         const resp = await axios.get(downloadUrl, { responseType: 'arraybuffer', timeout: 15000 });
                         zipBuffer = Buffer.from(resp.data);
+                    } else {
+                        return res.status(400).json({ error: '不支持的卷轴下载地址' });
                     }
                 }
 
@@ -1196,13 +1427,29 @@ class ScrollEngine {
                 }
 
                 const zip = new AdmZip(zipBuffer);
+                const manifestEntry = zip.getEntry('scroll.json');
+                if (!manifestEntry) return res.status(400).json({ error: '无效的卷轴包：缺少 scroll.json' });
+                let zipManifest;
+                try {
+                    zipManifest = JSON.parse(manifestEntry.getData().toString('utf8'));
+                } catch (e) {
+                    return res.status(400).json({ error: 'scroll.json 格式错误: ' + e.message });
+                }
+                if (sanitizeScrollId(zipManifest.id) !== id) {
+                    return res.status(400).json({ error: '卷轴包 ID 与请求 ID 不一致' });
+                }
+
                 const holder = this.getOrCreateHolder(req.instanceId);
                 const targetDir = path.join(holder.scrollsDir, id);
+                if (!isPathWithin(targetDir, holder.scrollsDir)) {
+                    return res.status(400).json({ error: '非法的卷轴部署路径' });
+                }
                 if (fs.existsSync(targetDir)) {
                     this.unloadScroll(req.instanceId, id);
+                    fs.rmSync(targetDir, { recursive: true, force: true });
                 }
                 fs.mkdirSync(targetDir, { recursive: true });
-                zip.extractAllTo(targetDir, true);
+                extractZipSafely(zip, targetDir);
 
                 await this.loadScroll(req.instanceId, id);
                 this.reevaluateCommandFeedback(req.instanceId);
@@ -1213,7 +1460,7 @@ class ScrollEngine {
         });
 
         // 10. 获取在线商店卷轴列表（附带当前实例的比对状态）
-        router.get('/market', requireAuth, withInstance, async (req, res) => {
+        router.get('/market', scrollGuard, withInstance, async (req, res) => {
             try {
                 const shopJsonPath = path.join(this.projectRoot, 'docs', 'scrolls_shop', 'scrolls.json');
                 let marketItems = [];

@@ -6113,3 +6113,622 @@ h3 { font-size: 1.25rem; }
 
 
 
+
+/* ==========================================================================
+   移动端空间优化与服务器属性配置信息提示
+   ========================================================================== */
+
+/* 服务器设置：配置项说明图标与气泡 */
+.server-properties-view .prop-group-body {
+    padding: 0.35rem 1rem;
+}
+
+.server-properties-view .prop-row {
+    display: grid;
+    grid-template-columns: minmax(0, 46%) minmax(0, 54%);
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.48rem 0;
+}
+
+.server-properties-view .prop-row + .prop-row {
+    border-top: 1px solid var(--c-border-subtle);
+}
+
+.server-properties-view .prop-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--c-text-secondary);
+    font-weight: 500;
+    line-height: 1.35;
+    min-width: 0;
+}
+
+.server-properties-view .prop-label-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.server-properties-view .prop-control {
+    min-width: 0;
+}
+
+.server-properties-view .prop-switch {
+    margin: 0;
+    min-height: 24px;
+    display: flex;
+    align-items: center;
+}
+
+.server-properties-view .prop-switch .form-check-input {
+    margin: 0;
+}
+
+.server-properties-view .prop-info {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--c-text-tertiary);
+    cursor: help;
+    outline: none;
+    font-size: 0.78rem;
+    line-height: 1;
+    transition: color var(--transition-fast), transform var(--transition-fast);
+}
+
+.server-properties-view .prop-info:hover,
+.server-properties-view .prop-info:focus {
+    color: var(--c-primary);
+    transform: scale(1.08);
+}
+
+.server-properties-view .prop-info-tip {
+    position: absolute;
+    left: -4px;
+    bottom: calc(100% + 8px);
+    z-index: 1200;
+    width: max-content;
+    max-width: min(300px, 72vw);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--c-surface-elevated, var(--c-surface));
+    border: 1px solid var(--c-border);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+    color: var(--c-text-secondary);
+    font-size: 0.72rem;
+    font-weight: 400;
+    line-height: 1.45;
+    text-align: left;
+    white-space: normal;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(4px);
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s ease;
+}
+
+.server-properties-view .prop-info:hover .prop-info-tip,
+.server-properties-view .prop-info:focus .prop-info-tip,
+.server-properties-view .prop-info:focus-within .prop-info-tip {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+}
+
+.server-properties-view .prop-info-tip::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 12px;
+    border: 6px solid transparent;
+    border-top-color: var(--c-border);
+}
+
+.server-properties-view .prop-info-title {
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--c-text-primary);
+}
+
+.server-properties-view .prop-info-key {
+    width: fit-content;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--c-primary-subtle);
+    color: var(--c-primary);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.66rem;
+}
+
+.server-properties-view .prop-info-desc {
+    color: var(--c-text-secondary);
+}
+
+.server-properties-view .prop-info-foot {
+    margin-top: 2px;
+    padding-top: 5px;
+    border-top: 1px dashed var(--c-border-subtle);
+    color: var(--c-text-tertiary);
+    font-size: 0.64rem;
+}
+
+/* 文件管理：移动端导航行与悬浮工具栏 */
+.file-mobile-toolbar-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1050;
+    background: rgba(0, 0, 0, 0.28);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+}
+
+.mobile-file-fab {
+    position: fixed;
+    right: 14px;
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    z-index: 1056;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid rgba(var(--c-primary-rgb), 0.35);
+    background: var(--c-primary);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.05rem;
+    box-shadow: 0 8px 22px rgba(var(--c-primary-rgb), 0.38);
+    transition: transform 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.mobile-file-fab:active {
+    transform: scale(0.93);
+}
+
+.mobile-file-fab.active {
+    background: var(--c-surface-elevated, var(--c-surface));
+    color: var(--c-primary);
+}
+
+.mobile-file-fab .file-fab-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #f59e0b;
+    color: #111827;
+    font-size: 0.65rem;
+    font-weight: 800;
+    line-height: 18px;
+    text-align: center;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+@keyframes mobileToolbarPop {
+    from { opacity: 0; transform: translateY(8px) scale(0.96); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (max-width: 767.98px) {
+    /* 全局移动端空间压缩 */
+    .content {
+        padding: 0.65rem 0.6rem calc(0.75rem + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
+    .mobile-header {
+        padding: 0.55rem 0.75rem;
+    }
+
+    .mobile-header h5 {
+        font-size: 1rem;
+    }
+
+    .page-header {
+        padding: 0.45rem 0.65rem !important;
+        margin-bottom: 0.5rem !important;
+        border-radius: 12px;
+    }
+
+    .page-header h3 {
+        font-size: 1rem !important;
+    }
+
+    /* 文件管理移动端 */
+    .file-manager-view .file-page-header {
+        display: none !important;
+    }
+
+    .file-manager-view .file-nav-row {
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 0.4rem;
+        margin-left: 0;
+        margin-right: 0;
+        margin-bottom: 0.45rem !important;
+    }
+
+    .file-manager-view .file-nav-row > [class*="col-"] {
+        width: auto;
+        max-width: none;
+        flex: 0 0 auto;
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    .file-manager-view .file-nav-row > .file-breadcrumb-col {
+        flex: 1 1 auto !important;
+        min-width: 0;
+    }
+
+    .file-manager-view .file-breadcrumb-bar {
+        min-height: 34px !important;
+        padding: 0.25rem 0.4rem !important;
+        font-size: 0.8rem !important;
+    }
+
+    .file-manager-view .file-nav-row > .file-search-col {
+        display: none;
+        flex: 0 0 auto;
+    }
+
+    .file-manager-view .file-nav-row > .file-search-col.mobile-open {
+        display: block;
+        flex: 0 1 42vw;
+        max-width: 180px;
+        min-width: 96px;
+    }
+
+    .file-manager-view .file-search-container {
+        min-height: 34px !important;
+        min-width: 0 !important;
+        width: 100%;
+        padding: 0 0.45rem !important;
+    }
+
+    .file-manager-view .file-search-input {
+        font-size: 0.78rem !important;
+        min-width: 0;
+    }
+
+    .mobile-file-search-toggle {
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        flex-shrink: 0;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: var(--c-surface);
+        color: var(--c-text-secondary);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .file-manager-view .file-toolbar-card {
+        display: none;
+        position: fixed;
+        right: 12px;
+        bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+        z-index: 1055;
+        width: min(272px, calc(100vw - 24px));
+        margin: 0 !important;
+        border-radius: 16px;
+        background: var(--c-surface-elevated, var(--c-surface));
+        border: 1px solid var(--c-border) !important;
+        box-shadow: 0 14px 38px rgba(0, 0, 0, 0.42);
+        overflow: hidden;
+    }
+
+    .file-manager-view .file-toolbar-card.mobile-open {
+        display: block;
+        animation: mobileToolbarPop 0.18s ease-out;
+    }
+
+    .file-manager-view .file-toolbar-card .card-body {
+        display: grid !important;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+        padding: 8px !important;
+    }
+
+    .file-manager-view .file-toolbar-card .btn-group {
+        display: contents;
+    }
+
+    .file-manager-view .file-toolbar-card .card-body > .ms-auto {
+        display: none;
+    }
+
+    .file-manager-view .file-toolbar-card .btn-group > .btn {
+        width: 100%;
+        min-height: 38px;
+        margin: 0 !important;
+        border-radius: 10px !important;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0.25rem;
+        font-size: 0.78rem;
+    }
+
+    .file-manager-view .file-list-card .table-responsive {
+        padding-bottom: 64px;
+    }
+
+    /* 模组管理移动端 */
+    .mods-manager-view .page-header {
+        display: none !important;
+    }
+
+    .mods-manager-view .mods-toolbar {
+        flex-wrap: wrap;
+        gap: 0.4rem !important;
+        padding: 0.45rem !important;
+    }
+
+    .mods-manager-view .mods-search {
+        flex: 1 1 90px;
+        width: auto !important;
+        min-width: 0;
+    }
+
+    .mods-manager-view .mods-selection-actions,
+    .mods-manager-view .mods-toolbar-actions {
+        display: none !important;
+    }
+
+    .mods-manager-view .mods-toolbar {
+        padding: 0.4rem 0.5rem !important;
+    }
+
+    .mods-manager-view .mods-conflict-btn {
+        padding: 0.28rem 0.48rem !important;
+    }
+
+    .mods-manager-view .mods-conflict-btn .conflict-label {
+        display: none;
+    }
+
+    .mods-manager-view .mods-upload-wrap {
+        flex-shrink: 0;
+    }
+
+    .mods-manager-view .mods-upload-btn {
+        padding: 0.3rem 0.5rem !important;
+    }
+
+    .mods-manager-view .mods-upload-btn .upload-label,
+    .mods-manager-view .mods-upload-btn::after {
+        display: none !important;
+    }
+
+    .mods-manager-view .mods-mobile-list {
+        padding: 0.65rem 0.7rem calc(0.75rem + env(safe-area-inset-bottom, 0px)) !important;
+        gap: 0.55rem !important;
+    }
+
+    .mods-manager-view .mods-mobile-list > .card {
+        margin: 0;
+        border-radius: 14px;
+    }
+
+    /* 服务器设置移动端 */
+    .server-properties-view .page-header,
+    .scroll-manager-view .page-header,
+    .player-manager-view .page-header,
+    .backup-instance-view .page-header,
+    .backup-mod-view .page-header {
+        display: none !important;
+    }
+
+    .server-properties-view .prop-filter-row {
+        margin-bottom: 0.55rem !important;
+        gap: 0.4rem !important;
+    }
+
+    .server-properties-view .prop-filter-input .form-control {
+        font-size: 0.8rem;
+    }
+
+    .server-properties-view .prop-advanced-toggle label {
+        font-size: 0.72rem;
+    }
+
+    .server-properties-view .server-icon-card .card-header {
+        padding: 0.5rem 0.65rem;
+    }
+
+    .server-properties-view .server-icon-card .card-body {
+        padding: 0.65rem;
+        gap: 0.7rem !important;
+    }
+
+    .server-properties-view .server-icon-card .hint-box {
+        font-size: 0.68rem;
+        margin-bottom: 0.35rem !important;
+        padding: 0.35rem 0.45rem;
+    }
+
+    .server-properties-view .prop-group-body {
+        padding: 0.25rem 0.65rem;
+    }
+
+    .server-properties-view .card-header {
+        padding: 0.5rem 0.65rem;
+        font-size: 0.72rem;
+    }
+
+    .server-properties-view .prop-row {
+        grid-template-columns: minmax(0, 44%) minmax(0, 56%);
+        gap: 0.45rem;
+        padding: 0.42rem 0;
+    }
+
+    .server-properties-view .prop-label {
+        font-size: 0.77rem !important;
+        line-height: 1.3;
+    }
+
+    .server-properties-view .prop-control .form-control-sm,
+    .server-properties-view .prop-control .form-select-sm {
+        font-size: 0.78rem;
+    }
+
+    .server-properties-view .prop-info-tip {
+        display: none !important;
+    }
+
+    .server-properties-view .row.g-4.mt-3 {
+        margin-top: 0.75rem !important;
+        --bs-gutter-y: 0.75rem;
+    }
+
+    .server-properties-view .row.g-4.mt-3 .card-body {
+        padding: 0.8rem;
+    }
+}
+
+
+/* 通用移动端悬浮球工具栏（文件管理之外的其他页面复用） */
+@media (max-width: 767.98px) {
+    .mobile-fab-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 1050;
+        background: rgba(0, 0, 0, 0.22);
+        backdrop-filter: blur(2px);
+        -webkit-backdrop-filter: blur(2px);
+    }
+
+    .mobile-action-fab {
+        position: fixed;
+        right: 14px;
+        bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+        z-index: 1056;
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        border: 0;
+        background: var(--c-primary, #0d6efd);
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.05rem;
+        box-shadow: 0 8px 22px rgba(13, 110, 253, 0.35);
+        transition: transform 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .mobile-action-fab.active {
+        transform: scale(0.94);
+    }
+
+    .mobile-action-fab .fab-badge {
+        position: absolute;
+        top: -4px;
+        right: -4px;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 4px;
+        border-radius: 999px;
+        background: #dc3545;
+        color: #fff;
+        font-size: 0.62rem;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 2px solid var(--c-surface, #fff);
+    }
+
+    .mobile-action-panel {
+        position: fixed;
+        right: 12px;
+        bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+        z-index: 1055;
+        width: min(300px, calc(100vw - 24px));
+        padding: 8px;
+        border-radius: 16px;
+        border: 1px solid var(--c-border, #dee2e6);
+        background: var(--c-surface, #fff);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+        display: none;
+    }
+
+    .mobile-action-panel.open {
+        display: block;
+        animation: mobileFabPanelIn 0.16s ease-out;
+    }
+
+    .mobile-action-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    .mobile-action-item {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 40px;
+        padding: 8px 6px;
+        border-radius: 10px;
+        border: 1px solid var(--c-border, #dee2e6);
+        background: var(--c-surface, #fff);
+        color: var(--c-text-primary, #212529);
+        font-size: 0.76rem;
+        font-weight: 600;
+        text-decoration: none;
+        line-height: 1.2;
+    }
+
+    .mobile-action-item:active {
+        background: var(--c-surface-elevated, #f1f3f5);
+    }
+
+    .mobile-action-item:disabled {
+        opacity: 0.45;
+    }
+
+    .mobile-action-item.text-danger {
+        color: #dc3545 !important;
+    }
+
+    .scroll-manager-view .scroll-list-view {
+        margin-top: 0.25rem !important;
+    }
+
+    .player-manager-view .page-header + .row,
+    .player-manager-view .page-header + * {
+        margin-top: 0 !important;
+    }
+
+    .backup-instance-view .nav-tabs,
+    .backup-mod-view .nav-tabs {
+        margin-bottom: 0.6rem !important;
+    }
+}
+
+@keyframes mobileFabPanelIn {
+    from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.96);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}

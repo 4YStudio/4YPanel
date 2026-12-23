@@ -109,7 +109,7 @@ export default {
                 <!-- Error Actions -->
                 <div v-if="progress.step === 'error'" class="mt-3 mt-md-4 animate-in">
                     <button class="btn btn-outline-danger px-4 py-2 rounded-3 fw-bold" @click="resetInstallState">
-                        <i class="fa-solid fa-arrow-rotate-left me-2"></i>重新尝试安装
+                        <i class="fa-solid fa-arrow-rotate-left me-2"></i>{{ $t('setup.retry_install') }}
                     </button>
                 </div>
             </div>
@@ -212,9 +212,9 @@ export default {
                                             </div>
                                             <div class="flex-grow-1 min-w-0">
                                                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-1 mb-1">
-                                                    <span class="fw-bold text-truncate fs-6">Vanilla (官方原版)</span>
+                                                    <span class="fw-bold text-truncate fs-6">{{ $t('setup.vanilla_official') }}</span>
                                                     <span class="badge bg-success bg-opacity-15 text-success border border-success border-opacity-25 px-1.5 py-0.5 rounded" style="font-size: 0.65rem;">
-                                                        Mojang 官方
+                                                        {{ $t('setup.official_mojang') }}
                                                     </span>
                                                 </div>
                                                 <p class="text-muted small m-0 text-truncate-2" style="font-size: 0.78rem; line-height: 1.35;">{{ $t('setup.vanilla_desc') }}</p>
@@ -244,13 +244,13 @@ export default {
                                         <span v-if="loadingMc" class="spinner-border spinner-border-sm text-primary ms-1" role="status"></span>
                                     </label>
                                     <span class="badge bg-secondary bg-opacity-10 text-muted px-2 py-0.5 small rounded-pill">
-                                        {{ mcVersions.length }} 个版本
+                                        {{ $t('setup.versions_count', { count: mcVersions.length }) }}
                                     </span>
                                 </div>
                                 <CustomSelect v-model="selectedMc" :options="mcVersions"
                                     :placeholder="loadingMc ? $t('common.loading') : $t('setup.choose')"
                                     :disabled="loadingMc || installing" size="lg" searchable @change="fetchLoaders" />
-                                <div class="form-text small opacity-75 mt-1" style="font-size: 0.75rem;">支持在输入框内输入如 1.20.1 进行快速模糊搜索</div>
+                                <div class="form-text small opacity-75 mt-1" style="font-size: 0.75rem;">{{ $t('setup.mc_search_hint') }}</div>
                             </div>
 
                             <!-- Loader / Build Version Select -->
@@ -262,7 +262,7 @@ export default {
                                         <span v-if="loadingLoaders" class="spinner-border spinner-border-sm text-primary ms-1" role="status"></span>
                                     </label>
                                     <span v-if="selectedLoaderType !== 'vanilla'" class="badge bg-secondary bg-opacity-10 text-muted px-2 py-0.5 small rounded-pill">
-                                        {{ loaderVersions.length }} 个构建/版本
+                                        {{ $t('setup.builds_count', { count: loaderVersions.length }) }}
                                     </span>
                                 </div>
 
@@ -271,9 +271,9 @@ export default {
                                     <span class="small fw-semibold text-success">{{ $t('setup.vanilla_locked') }}</span>
                                 </div>
                                 <CustomSelect v-else v-model="selectedLoader" :options="loaderVersions"
-                                    :placeholder="loadingLoaders ? $t('common.loading') : (!selectedMc ? '请先选择游戏版本' : $t('setup.choose'))"
+                                    :placeholder="loadingLoaders ? $t('common.loading') : (!selectedMc ? $t('setup.choose_mc_first') : $t('setup.choose'))"
                                     :disabled="loadingLoaders || !selectedMc || installing" size="lg" searchable />
-                                <div v-if="selectedLoaderType !== 'vanilla'" class="form-text small opacity-75 mt-1" style="font-size: 0.75rem;">默认自动推荐并选中官方最新稳定构建</div>
+                                <div v-if="selectedLoaderType !== 'vanilla'" class="form-text small opacity-75 mt-1" style="font-size: 0.75rem;">{{ $t('setup.loader_default_hint') }}</div>
                             </div>
                         </div>
 
@@ -281,7 +281,7 @@ export default {
                         <div class="mt-3 mt-md-4 pt-3 border-top d-flex flex-column flex-md-row align-items-center justify-content-between gap-3">
                             <div class="d-flex align-items-center gap-2 text-muted small text-start w-100 w-md-auto" style="font-size: 0.8rem;">
                                 <i class="fa-solid fa-shield-halved text-success flex-shrink-0"></i>
-                                <span>将自动写入 EULA 许可协议，部署完成后立即就绪可启动</span>
+                                <span>{{ $t('setup.eula_auto_note') }}</span>
                             </div>
                             <div class="w-100 w-md-auto flex-shrink-0">
                                 <button class="btn btn-primary px-4 py-2.5 rounded-3 fw-bold w-100 d-flex align-items-center justify-content-center gap-2 shadow-sm setup-install-btn"
@@ -406,7 +406,7 @@ export default {
 
         const formatSizeText = (processed, total) => {
             if (!processed || processed <= 0) {
-                return total > 0 ? ('0 / ' + formatBytes(total)) : '计算中...';
+                return total > 0 ? ('0 / ' + formatBytes(total)) : $t('setup.calculating');
             }
             if (total && total > 0) {
                 return formatBytes(processed) + ' / ' + formatBytes(total);

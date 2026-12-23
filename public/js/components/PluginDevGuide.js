@@ -364,13 +364,14 @@ export default {
     <div class="card border-0 shadow-sm rounded-4 mb-4" style="background: var(--c-surface-elevated); border: 1px solid rgba(255,255,255,0.05) !important;">
     <div class="card-body p-4">
     <h6 class="fw-bold mb-2 text-info font-monospace small">api.registerPublicRoutes(prefix, setupFn)</h6>
-    <p class="small text-muted mb-2">{{ store.lang === "zh" ? "注册公开的 HTTP API 路由。这些路由不会经过身份验证，适合外部集成使用。最终路径为 /api/public/plugins/[插件ID][prefix]。" : "Register public HTTP API routes. These do NOT require authentication, suitable for external integrations. Final path: /api/public/plugins/[PluginID][prefix]." }}</p>
+    <p class="small text-muted mb-2">{{ store.lang === "zh" ? "注册公开的 HTTP API 路由（需要在 plugin.json 声明 http.public 权限）。这些路由不会经过身份验证，适合外部集成使用。最终路径为 /api/public/plugins/[插件ID][prefix]。" : "Register public HTTP API routes (requires http.public permission in plugin.json). These do NOT require authentication, suitable for external integrations. Final path: /api/public/plugins/[PluginID][prefix]." }}</p>
     <div class="table-responsive mb-3">
     <table class="table table-sm dev-table mb-0 small text-muted">
     <thead><tr class="border-bottom"><th>{{ store.lang === "zh" ? "参数" : "Param" }}</th><th>{{ store.lang === "zh" ? "类型" : "Type" }}</th><th>{{ store.lang === "zh" ? "必须" : "Required" }}</th><th>{{ store.lang === "zh" ? "说明" : "Description" }}</th></tr></thead>
     <tbody>
     <tr><td class="font-monospace">prefix</td><td>string</td><td class="text-danger">{{ store.lang === "zh" ? "是" : "Yes" }}</td><td>{{ store.lang === "zh" ? "路由前缀。最终路径 = /api/public/plugins/[插件ID] + prefix。" : "Route prefix. Final path = /api/public/plugins/[PluginID] + prefix." }}</td></tr>
     <tr><td class="font-monospace">setupFn</td><td>express.Router | function</td><td class="text-danger">{{ store.lang === "zh" ? "是" : "Yes" }}</td><td>{{ store.lang === "zh" ? "同 registerRoutes。建议在此路由中自行实现 API Key 等安全验证。" : "Same as registerRoutes. Strongly recommended to implement custom API Key verification." }}</td></tr>
+    <tr><td class="font-monospace">options.rateLimit</td><td>{{ store.lang === "zh" ? "对象（可选）" : "object (optional)" }}</td><td>{{ store.lang === "zh" ? "否" : "No" }}</td><td>{{ store.lang === "zh" ? "公开路由限流，例如 { windowMs: 60000, max: 60 }，超限返回 429 与 Retry-After。" : "Public route rate limit, e.g. { windowMs: 60000, max: 60 }; returns 429 with Retry-After." }}</td></tr>
     </tbody>
     </table>
     </div>
@@ -391,6 +392,28 @@ export default {
     });
     api.registerPublicRoutes('/', router);</code></pre>
     </template>
+    </div>
+    </div>
+    </div>
+
+    <div class="card border-0 shadow-sm rounded-4 mb-4" style="background: var(--c-surface-elevated); border: 1px solid rgba(255,255,255,0.05) !important;">
+    <div class="card-body p-4">
+    <h6 class="fw-bold mb-2 text-info font-monospace small">api.registerPublicAlias(aliasPath, targetPath)</h6>
+    <p class="small text-muted mb-2">{{ store.lang === "zh" ? "为插件的公开页面/路由注册简短顶层路径别名（需要在 plugin.json 声明 http.public 权限）。访问别名时面板会 302 跳转到 /api/public/plugins/[插件ID] + targetPath，并保留原始查询参数；插件卸载或禁用时别名自动注销。面板本身不硬编码任何插件专属路径。" : "Register short top-level path aliases for a plugin's public pages/routes (requires http.public permission). Requests redirect 302 to /api/public/plugins/[PluginID] + targetPath with query string preserved; aliases are removed when the plugin unloads/disables. The panel does not hardcode plugin-specific paths." }}</p>
+    <div class="table-responsive mb-3">
+    <table class="table table-sm dev-table mb-0 small text-muted">
+    <thead><tr class="border-bottom"><th>{{ store.lang === "zh" ? "参数" : "Param" }}</th><th>{{ store.lang === "zh" ? "类型" : "Type" }}</th><th>{{ store.lang === "zh" ? "必须" : "Required" }}</th><th>{{ store.lang === "zh" ? "说明" : "Description" }}</th></tr></thead>
+    <tbody>
+    <tr><td class="font-monospace">aliasPath</td><td>string | string[]</td><td class="text-danger">{{ store.lang === "zh" ? "是" : "Yes" }}</td><td>{{ store.lang === "zh" ? "顶层访问路径，需以 / 开头，例如 '/map'。不能以 /api/ 开头或包含 ..。" : "Top-level path starting with /, e.g. '/map'. Must not start with /api/ or contain .." }}</td></tr>
+    <tr><td class="font-monospace">targetPath</td><td>string</td><td class="text-danger">{{ store.lang === "zh" ? "是" : "Yes" }}</td><td>{{ store.lang === "zh" ? "相对于 /api/public/plugins/[插件ID] 的目标路径，例如 '/public/view'。" : "Target path relative to /api/public/plugins/[PluginID], e.g. '/public/view'." }}</td></tr>
+    </tbody>
+    </table>
+    </div>
+    <div class="code-block-wrapper rounded-3 overflow-hidden border">
+    <pre v-pre class="p-3 small mb-0 dev-code-block" style="background: var(--c-surface); overflow-x: auto; white-space: pre;"><code>// 公开页面路由注册在 /api/public/plugins/my-plugin/public/view
+api.registerPublicRoutes('/public', publicRouter);
+// 注册顶层短链接 /map -> /api/public/plugins/my-plugin/public/view
+api.registerPublicAlias('/map', '/public/view');</code></pre>
     </div>
     </div>
     </div>
@@ -777,6 +800,109 @@ const dbPath = path.join(api.getInstanceDir(), 'easyauth.db');</code></pre>
     api.logger.error('Failed to connect:', error.message);</code></pre>
     </template>
     </div>
+    </div>
+    </div>
+
+    <div class="card border-0 shadow-sm rounded-4 mb-4" style="background: var(--c-surface-elevated); border: 1px solid rgba(255,255,255,0.05) !important;">
+    <div class="card-body p-4">
+    <h6 class="fw-bold mb-2 text-info font-monospace small">api.sendCommand(instanceId, command)</h6>
+    <p class="small text-muted mb-2">{{ store.lang === "zh" ? "向指定 Minecraft 实例的控制台发送命令。面板会自动根据实例的 Minecraft 版本做兼容转换：26.x 下自动将旧版 gamerule 名称映射为 snake_case、将 time query daytime 转为 time query minecraft:day、将旧版属性 ID generic.*/player.* 转为 minecraft:*、修正 26.2 队伍颜色名，并将 tellraw/title/bossbar/team 中的 JSON 文本组件转为 SNBT（同时迁移旧 clickEvent/hoverEvent 字段）；旧版本实例保持原命令不变。" : "Send a command to the console of the specified Minecraft instance. The panel automatically adapts commands based on the instance version: on 26.x it maps legacy gamerule names to snake_case, converts time query daytime to time query minecraft:day, migrates legacy attribute ids generic.*/player.* to minecraft:*, fixes 26.2 team color names, and converts JSON text components in tellraw/title/bossbar/team to SNBT (including legacy clickEvent/hoverEvent fields); legacy instances receive the command unchanged." }}</p>
+    <div class="table-responsive mb-3">
+    <table class="table table-sm dev-table mb-0 small text-muted">
+    <thead><tr class="border-bottom"><th>{{ store.lang === "zh" ? "参数" : "Param" }}</th><th>{{ store.lang === "zh" ? "类型" : "Type" }}</th><th>{{ store.lang === "zh" ? "必须" : "Required" }}</th><th>{{ store.lang === "zh" ? "说明" : "Description" }}</th></tr></thead>
+    <tbody>
+    <tr><td class="font-monospace">instanceId</td><td>string</td><td class="text-danger">{{ store.lang === "zh" ? "是" : "Yes" }}</td><td>{{ store.lang === "zh" ? "目标实例 ID。可用 api.getActiveInstanceId() 获取当前实例。" : "Target instance ID. Use api.getActiveInstanceId() for the current instance." }}</td></tr>
+    <tr><td class="font-monospace">command</td><td>string</td><td class="text-danger">{{ store.lang === "zh" ? "是" : "Yes" }}</td><td>{{ store.lang === "zh" ? "要执行的命令，不需要以 / 开头。" : "Command to execute, without leading /." }}</td></tr>
+    </tbody>
+    </table>
+    </div>
+    <p class="small text-muted mb-2"><strong>{{ store.lang === "zh" ? "返回值" : "Returns" }}</strong>：boolean — {{ store.lang === "zh" ? "实例未运行或写入失败时返回 false。" : "false if instance is not running or write fails." }}</p>
+    <div class="code-block-wrapper rounded-3 overflow-hidden border">
+    <pre v-pre class="p-3 small mb-0 dev-code-block" style="background: var(--c-surface); overflow-x: auto; white-space: pre;"><code>const iid = api.getActiveInstanceId();
+api.sendCommand(iid, 'gamerule keepInventory true');
+api.sendCommand(iid, 'time query daytime');</code></pre>
+    </div>
+    <div class="alert alert-info small py-2 mb-0 mt-3">
+        <i class="fa-solid fa-circle-info me-1"></i>
+        {{ store.lang === "zh" ? "兼容层自 2.6.8 起生效，插件继续使用标准 Minecraft 命令即可，无需自行判断 26.x 语法。需要自行判断版本时可调用 api.getServerVersion(instanceId)（返回如 26.4.1，未知返回 null）。" : "The compatibility layer has been active since 2.6.8. Plugins can keep using standard Minecraft commands without handling 26.x syntax themselves. Use api.getServerVersion(instanceId) when version detection is needed (returns e.g. 26.4.1, or null if unknown)." }}
+    </div>
+    </div>
+    </div>
+
+    <div class="card border-0 shadow-sm rounded-4 mb-4" style="background: var(--c-surface-elevated); border: 1px solid rgba(255,255,255,0.05) !important;">
+    <div class="card-body p-4">
+    <h6 class="fw-bold mb-2 text-info font-monospace small">api.getOnlinePlayers(instanceId)</h6>
+    <p class="small text-muted mb-2">{{ store.lang === "zh" ? "获取指定实例的在线玩家名称数组。面板已适配 Minecraft 26.x 的 System chat 日志前缀，进出服事件与在线列表能够正确更新。" : "Get the array of online player names for an instance. Panel handles Minecraft 26.x System chat log prefixes so join/leave events and player lists update correctly." }}</p>
+    <div class="table-responsive mb-3">
+    <table class="table table-sm dev-table mb-0 small text-muted">
+    <thead><tr class="border-bottom"><th>{{ store.lang === "zh" ? "参数" : "Param" }}</th><th>{{ store.lang === "zh" ? "类型" : "Type" }}</th><th>{{ store.lang === "zh" ? "必须" : "Required" }}</th><th>{{ store.lang === "zh" ? "说明" : "Description" }}</th></tr></thead>
+    <tbody>
+    <tr><td class="font-monospace">instanceId</td><td>string</td><td class="text-danger">{{ store.lang === "zh" ? "是" : "Yes" }}</td><td>{{ store.lang === "zh" ? "目标实例 ID。" : "Target instance ID." }}</td></tr>
+    </tbody>
+    </table>
+    </div>
+    <p class="small text-muted mb-0"><strong>{{ store.lang === "zh" ? "返回值" : "Returns" }}</strong>：string[] — {{ store.lang === "zh" ? "在线玩家名称列表（去重后由面板维护）。" : "Online player names maintained by the panel." }}</p>
+    </div>
+    </div>
+
+    <div class="card border-0 shadow-sm rounded-4 mb-4" style="background: var(--c-surface-elevated); border: 1px solid rgba(255,255,255,0.05) !important;">
+    <div class="card-body p-4">
+    <h6 class="fw-bold mb-2 text-info font-monospace small">api.onLog(handler)</h6>
+    <p class="small text-muted mb-2">{{ store.lang === "zh" ? "监听所有实例的控制台日志（需要 command 权限）。回调签名：(instanceId, line) => void。自 2.6.8 起，传入的日志已经过统一归一化处理，更适合使用旧正则匹配。" : "Listen to console logs from all instances (requires command permission). Callback: (instanceId, line) => void. Since 2.6.8, delivered lines are normalized for stable regex matching." }}</p>
+    <div class="table-responsive mb-3">
+    <table class="table table-sm dev-table mb-0 small text-muted">
+    <thead><tr class="border-bottom"><th>{{ store.lang === "zh" ? "归一化规则" : "Normalization Rule" }}</th><th>{{ store.lang === "zh" ? "说明" : "Description" }}</th></tr></thead>
+    <tbody>
+    <tr><td class="font-monospace">System chat: / ANSI</td><td>{{ store.lang === "zh" ? "移除 26.x 的 System chat: 通道前缀与 ANSI/§ 颜色码，玩家进出服、聊天、死亡、成就日志可直接匹配。" : "Removes 26.x System chat: prefix and ANSI/§ color codes so join/chat/death/advancement logs match directly." }}</td></tr>
+    <tr><td class="font-monospace">Timeline minecraft:day</td><td>{{ store.lang === "zh" ? "Timeline minecraft:day is at N tick(s) 归一化为 The time is N。" : "Timeline minecraft:day is at N tick(s) is normalized to The time is N." }}</td></tr>
+    <tr><td class="font-monospace">Game rule ...</td><td>{{ store.lang === "zh" ? "26.x 的 Game rule ... 输出归一化为旧版 Gamerule ... 格式。" : "26.x Game rule ... output is normalized to legacy Gamerule ... format." }}</td></tr>
+    <tr><td class="font-monospace">Test passed. Count: N</td><td>{{ store.lang === "zh" ? "归一化为 Test passed，兼容旧卷轴/插件匹配。" : "Normalized to Test passed for compatibility with existing regexes." }}</td></tr>
+    </tbody>
+    </table>
+    </div>
+    <div class="code-block-wrapper rounded-3 overflow-hidden border">
+    <pre v-pre class="p-3 small mb-0 dev-code-block" style="background: var(--c-surface); overflow-x: auto; white-space: pre;"><code>api.onLog((instanceId, line) => {
+    if (line.includes('has the following entity data:')) {
+        // 已归一化，可继续用旧格式正则解析
+    }
+    if (/joined the game/i.test(line)) {
+        api.logger.info('[' + instanceId + '] player joined');
+    }
+});</code></pre>
+    </div>
+    <p class="small text-muted mb-0 mt-3">{{ store.lang === "zh" ? "注意：如果插件需要原始未处理文本，请自行从 api.context 读取实例日志文件；onLog 提供的是面板兼容归一化后的文本。" : "Note: read instance log files via api.context if raw text is required; onLog provides panel-normalized text." }}</p>
+    </div>
+    </div>
+
+    <div class="card border-0 shadow-sm rounded-4 mb-4" style="background: var(--c-surface-elevated); border: 1px solid rgba(255,255,255,0.05) !important;">
+    <div class="card-body p-4">
+    <h6 class="fw-bold mb-2 text-info font-monospace small">api.registerSettings(schema)</h6>
+    <p class="small text-muted mb-2">{{ store.lang === "zh" ? "注册插件设置面板（需要在 plugin.json 的 permissions 中声明 settings 权限）。设置会显示在插件管理页的设置按钮中，并自动持久化到插件数据目录。" : "Register a plugin settings panel (requires settings permission in plugin.json). Settings appear in the plugin manager and are persisted in the plugin data directory." }}</p>
+    <div class="table-responsive mb-3">
+    <table class="table table-sm dev-table mb-0 small text-muted">
+    <thead><tr class="border-bottom"><th>{{ store.lang === "zh" ? "字段" : "Field" }}</th><th>{{ store.lang === "zh" ? "类型" : "Type" }}</th><th>{{ store.lang === "zh" ? "说明" : "Description" }}</th></tr></thead>
+    <tbody>
+    <tr><td class="font-monospace">schema.fields</td><td>array</td><td>{{ store.lang === "zh" ? "字段定义数组，每项包含 key、type（text/textarea/number/boolean/select）、label、description、options 等。" : "Field definitions with key, type (text/textarea/number/boolean/select), label, description, options, etc." }}</td></tr>
+    <tr><td class="font-monospace">schema.defaults</td><td>object</td><td>{{ store.lang === "zh" ? "默认值对象，键为字段 key。" : "Default values keyed by field key." }}</td></tr>
+    </tbody>
+    </table>
+    </div>
+    <p class="small text-muted mb-2"><strong>{{ store.lang === "zh" ? "返回值" : "Returns" }}</strong>：<code>{ get(key), set(key, value), getAll(), reset(key?), getSchema(), onChange(handler) }</code></p>
+    <div class="code-block-wrapper rounded-3 overflow-hidden border">
+    <pre v-pre class="p-3 small mb-0 dev-code-block" style="background: var(--c-surface); overflow-x: auto; white-space: pre;"><code>const settings = api.registerSettings({
+    fields: [
+        { key: 'enabled', type: 'boolean', label: { zh: '启用功能', en: 'Enable' }, description: { zh: '开关说明', en: 'Description' } },
+        { key: 'apiKey', type: 'secret', label: 'API Key' },
+        { key: 'level', type: 'select', label: 'Level', options: ['info', 'debug'] }
+    ],
+    defaults: { enabled: false, apiKey: '', level: 'info' }
+});
+const enabled = settings.get('enabled');
+const unsubscribe = settings.onChange(({ values, changedKeys, source }) => {
+    // 面板保存、插件 set() 或 reset() 后触发，异步错误会被面板隔离
+});</code></pre>
+    </div>
+    <p class="small text-muted mb-0 mt-3">{{ store.lang === "zh" ? "面板会按字段类型校验/转换设置值（boolean/number/select/text/textarea/secret/password），非法值保存时返回 400；secret/password 在设置弹窗中显示为密码框；onChange 回调异常会被捕获并记录。" : "The panel validates/coerces values by field type (boolean/number/select/text/textarea/secret/password); invalid values return 400 on save; secret/password render as password inputs; onChange handler errors are isolated and recorded." }}</p>
     </div>
     </div>
 
@@ -1844,7 +1970,7 @@ setTimeout(() => { store.task.visible = false; }, 1000);</code></pre>
     <tr><td class="text-danger font-monospace py-2"> {{ store.lang === "zh" ? "启用 (Enable)" : "Enable" }} </td><td> {{ store.lang === "zh" ? "用户在插件管理点击“启用”" : "User clicks 'Enable' in plugin manager" }} </td><td> {{ store.lang === "zh" ? "持久化 <code>_enabled = true</code> 状态，然后触发 Load。" : "Persists <code>_enabled = true</code> state, then calls Load." }} </td><td> {{ store.lang === "zh" ? "无额外操作，系统自动加载。" : "No extra action, auto-loaded by system." }} </td></tr>
     <tr><td class="text-danger font-monospace py-2"> {{ store.lang === "zh" ? "禁用 (Disable)" : "Disable" }} </td><td> {{ store.lang === "zh" ? "用户在插件管理点击“禁用”" : "User clicks 'Disable' in plugin manager" }} </td><td> {{ store.lang === "zh" ? "先触发 Unload，然后持久化 <code>_enabled = false</code> 状态。" : "Triggers Unload first, then persists <code>_enabled = false</code>." }} </td><td> {{ store.lang === "zh" ? "确保 <code>destroy()</code> 能够正确清理。" : "Ensure <code>destroy()</code> cleans up correctly." }} </td></tr>
     <tr><td class="text-danger font-monospace py-2"> {{ store.lang === "zh" ? "安装 (Install)" : "Install" }} </td><td> {{ store.lang === "zh" ? "用户上传 ZIP" : "User uploads ZIP" }} </td><td> {{ store.lang === "zh" ? "解压到 plugins/[id]/，若有旧版则先卸载，重新扫描并自动加载。" : "Unzip to plugins/[id]/. Uninstall old version if exists. Rescan and auto-load." }} </td><td> {{ store.lang === "zh" ? "ZIP 包内可直接包含插件文件，或包含一层同名子目录。" : "ZIP can contain plugin files directly or in a subdirectory." }} </td></tr>
-    <tr><td class="text-danger font-monospace py-2"> {{ store.lang === "zh" ? "更新 (Update)" : "Update" }} </td><td> {{ store.lang === "zh" ? "用户上传同 ID 插件的 ZIP" : "User uploads ZIP with same ID" }} </td><td> {{ store.lang === "zh" ? "等同于覆盖安装：卸载旧版，清空目录，复制新文件，重新加载。" : "Same as installation: uninstall old, empty dir, copy new, reload." }} </td><td> {{ store.lang === "zh" ? "注意：更新时插件原目录被覆盖！请将持久化数据存放在 <code>api.getDataDir()</code> 中。" : "Warning: plugin dir is overwritten! Store persistent data in <code>api.getDataDir()</code>." }} </td></tr>
+    <tr><td class="text-danger font-monospace py-2"> {{ store.lang === "zh" ? "更新 (Update)" : "Update" }} </td><td> {{ store.lang === "zh" ? "用户上传同 ID 插件的 ZIP" : "User uploads ZIP with same ID" }} </td><td> {{ store.lang === "zh" ? "卸载旧版并复制新文件，同时保留原有 <code>data/</code> 目录，然后重新加载。" : "Uninstall old, copy new files, preserve the existing <code>data/</code> directory, then reload." }} </td><td> {{ store.lang === "zh" ? "插件代码目录会被覆盖，但 <code>data/</code> 目录会自动保留；请将持久化数据存放在 <code>api.getDataDir()</code> 中。" : "Plugin code files are replaced, but <code>data/</code> is preserved automatically. Store persistent data in <code>api.getDataDir()</code>." }} </td></tr>
     </tbody>
     </table>
     </div>

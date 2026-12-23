@@ -47,15 +47,98 @@ const resizeImageTo64x64Png = (file) => {
     });
 };
 
+const PROPERTY_DESCRIPTIONS = {
+    motd: { zh: '服务器列表中显示的描述文本，支持使用 § 或颜色代码。', en: 'Text shown in the server list. Supports § formatting codes.' },
+    'server-port': { zh: '服务器监听的 TCP 端口，默认 25565。修改后需要重启服务器，并确保防火墙已放行。', en: 'TCP port the server listens on (default 25565). Requires restart and firewall access.' },
+    'max-players': { zh: '服务器允许同时在线的最大玩家数量。', en: 'Maximum number of players allowed online at the same time.' },
+    'online-mode': { zh: '是否验证正版账号。开启后仅允许通过 Mojang 验证的玩家加入；离线服请关闭。', en: 'Validate player accounts with Mojang. Disable only for offline-mode servers.' },
+    'white-list': { zh: '是否启用白名单。启用后仅 whitelist.json 中的玩家可以加入。', en: 'Enable the whitelist. Only players in whitelist.json can join.' },
+    'enable-rcon': { zh: '是否启用 RCON 远程控制台。开启后可使用 rcon.password 远程执行命令。', en: 'Enable the RCON remote console for executing commands remotely.' },
+    'rcon.password': { zh: 'RCON 远程控制台密码。启用 RCON 时请设置强密码。', en: 'Password for the RCON remote console. Use a strong password when RCON is enabled.' },
+    'rcon.port': { zh: 'RCON 监听的端口，默认 25575。', en: 'Port RCON listens on (default 25575).' },
+    gamemode: { zh: '新玩家首次进入服务器时的默认游戏模式。', en: 'Default game mode for players joining the server for the first time.' },
+    'force-gamemode': { zh: '玩家每次加入时是否强制重置为默认游戏模式。', en: 'Force players to be set to the default game mode on every join.' },
+    difficulty: { zh: '世界难度：peaceful 和平、easy 简单、normal 普通、hard 困难。', en: 'World difficulty: peaceful, easy, normal, or hard.' },
+    hardcore: { zh: '是否启用极限模式。死亡后玩家将无法自动复活（需根据服务端行为谨慎开启）。', en: 'Enable hardcore mode. Death handling depends on the server implementation.' },
+    pvp: { zh: '是否允许玩家之间相互伤害。', en: 'Allow player-versus-player combat.' },
+    'allow-flight': { zh: '是否允许处于飞行状态的玩家留在服务器中。通常用于模组服。', en: 'Allow players to stay on the server while flying. Usually needed for modded servers.' },
+    'level-seed': { zh: '世界生成种子。留空则随机生成；仅在新世界创建时生效。', en: 'World generation seed. Leave empty for random; only used when creating a new world.' },
+    'level-type': { zh: '世界生成类型，例如 minecraft:normal、flat、large_biomes 等。', en: 'World generation type, e.g. minecraft:normal, flat, large_biomes.' },
+    'level-name': { zh: '世界存档文件夹名称，默认 world。修改后服务器将读取对应名称的世界目录。', en: 'World folder name (default world). The server reads the matching world directory.' },
+    'generate-structures': { zh: '是否生成村庄、神庙等结构。', en: 'Generate structures such as villages and temples.' },
+    'generator-settings': { zh: '自定义世界生成器参数，通常用于超平坦或自定义世界类型。', en: 'Custom generator settings, usually for superflat or custom world types.' },
+    'allow-nether': { zh: '是否允许玩家通过传送门进入下界。', en: 'Allow players to travel to the Nether through portals.' },
+    'spawn-monsters': { zh: '是否自然生成敌对怪物。', en: 'Spawn hostile monsters naturally.' },
+    'spawn-animals': { zh: '是否自然生成动物。', en: 'Spawn animals naturally.' },
+    'spawn-npcs': { zh: '是否生成村民等 NPC。', en: 'Spawn NPCs such as villagers.' },
+    'spawn-protection': { zh: '出生点保护半径（方块）。0 表示关闭出生点保护。', en: 'Spawn protection radius in blocks. 0 disables spawn protection.' },
+    'view-distance': { zh: '服务器向客户端发送的视距（区块数）。数值越大越吃性能与带宽。', en: 'View distance in chunks sent to clients. Higher values use more CPU and bandwidth.' },
+    'simulation-distance': { zh: '服务器模拟实体和方块更新的距离（区块数）。', en: 'Simulation distance in chunks for entity and block updates.' },
+    'max-tick-time': { zh: '单个 tick 最大耗时（毫秒）。超过该值服务器将判定为卡死并退出，-1 表示禁用。', en: 'Max tick time in milliseconds before the server watchdog stops it; -1 disables.' },
+    'rate-limit': { zh: '单个玩家每秒允许发送的数据包数量限制，0 表示不限制。', en: 'Per-player packet rate limit; 0 disables the limit.' },
+    'enable-query': { zh: '是否启用 GameSpy4 查询协议，用于外部工具查询服务器状态。', en: 'Enable the GameSpy4 query protocol for external server status tools.' },
+    'query.port': { zh: 'Query 查询协议监听端口，默认 25565。', en: 'Port for the query protocol (default 25565).' },
+    'enable-status': { zh: '是否在服务器列表中响应状态查询。', en: 'Respond to server-list status pings.' },
+    'enable-legacy-status': { zh: '是否兼容旧版服务器列表 JSON 状态查询协议（26.x 新增，默认开启）。', en: 'Accept legacy JSON server-list status pings (added in 26.x, enabled by default).' },
+    'allowed-connection-ids': { zh: '仅允许连接 ID 在此列表中的客户端/转发连接（留空表示不限制，26.x 新增）。', en: 'Only allow connections whose connection IDs are listed here (empty = no restriction; added in 26.x).' },
+    'status-contact-details': { zh: '服务器状态查询中返回的联系信息（26.x 新增，可留空）。', en: 'Contact details returned in server status responses (added in 26.x; optional).' },
+    'key-rotation-period-seconds': { zh: '管理服务/通信密钥轮换周期（秒），默认 60（26.x 新增）。', en: 'Key rotation period in seconds for the management service (default 60; added in 26.x).' },
+    'enforce-secure-profile': { zh: '是否要求玩家使用 Mojang 安全聊天签名档案。', en: 'Require players to use Mojang secure chat profiles.' },
+    'enforce-whitelist': { zh: '是否在每次玩家加入时强制检查白名单，即使服务器未开启 white-list。', en: 'Enforce the whitelist on join even if white-list is disabled.' },
+    'entity-broadcast-range-percentage': { zh: '实体同步给客户端的广播范围百分比，默认 100。', en: 'Percentage of entity broadcast range sent to clients (default 100).' },
+    'function-permission-level': { zh: '命令函数默认权限等级（1-4）。', en: 'Default permission level for command functions (1-4).' },
+    'op-permission-level': { zh: '授予 OP 时的默认权限等级（1-4）。', en: 'Default permission level for operators (1-4).' },
+    'player-idle-timeout': { zh: '玩家空闲多少分钟后被踢出，0 表示不踢出。', en: 'Minutes of idle time before kicking a player; 0 disables.' },
+    'prevent-proxy-connections': { zh: '是否阻止通过代理/VPN 的连接，可能影响部分正版验证环境。', en: 'Prevent connections through proxies/VPNs; may affect some authenticated setups.' },
+    'network-compression-threshold': { zh: '网络压缩阈值（字节）。数据包超过该大小时启用压缩，-1 表示禁用。', en: 'Packet size threshold in bytes for network compression; -1 disables.' },
+    'max-world-size': { zh: '世界边界半径最大值（方块），用于限制世界生成范围。', en: 'Maximum world border radius in blocks for world generation.' },
+    'sync-chunk-writes': { zh: '是否同步写入区块文件，数据更安全但可能降低磁盘性能。', en: 'Synchronize chunk writes for safety at the cost of disk performance.' },
+    'use-native-transport': { zh: '是否启用 Linux 原生网络传输优化（epoll）。', en: 'Use native Linux network transport optimizations (epoll).' },
+    'enable-jmx-monitoring': { zh: '是否启用 JMX 监控，用于外部性能监控工具采集指标。', en: 'Enable JMX monitoring for external performance tools.' },
+    'broadcast-console-to-ops': { zh: '是否将控制台命令输出发送给在线 OP 玩家。', en: 'Broadcast console command output to online operators.' },
+    'broadcast-rcon-to-ops': { zh: '是否将 RCON 命令输出发送给在线 OP 玩家。', en: 'Broadcast RCON command output to online operators.' },
+    'require-resource-pack': { zh: '是否强制要求玩家使用服务器资源包，拒绝者将被踢出。', en: 'Require players to use the server resource pack or be kicked.' },
+    'resource-pack': { zh: '服务器资源包的下载 URL，客户端进入服务器时会尝试下载。', en: 'Download URL of the server resource pack.' },
+    'resource-pack-sha1': { zh: '资源包文件的 SHA1 校验值，用于验证下载完整性。', en: 'SHA1 checksum of the resource pack for download verification.' },
+    'resource-pack-prompt': { zh: '资源包提示文本，显示在客户端资源包确认界面。', en: 'Prompt text shown in the client resource pack confirmation screen.' },
+    'resource-pack-id': { zh: '资源包唯一标识符，用于客户端缓存识别。', en: 'Unique resource pack identifier for client caching.' },
+    'server-ip': { zh: '服务器绑定的本地 IP 地址，留空表示监听所有网卡。', en: 'Local IP address to bind; leave empty to listen on all interfaces.' },
+    'hide-online-players': { zh: '是否在服务器列表中隐藏在线玩家名单。', en: 'Hide the online player list from server-list pings.' },
+    'initial-enabled-packs': { zh: '创建新世界时默认启用的数据包列表。', en: 'Data packs enabled by default when creating a new world.' },
+    'initial-disabled-packs': { zh: '创建新世界时默认禁用的数据包列表。', en: 'Data packs disabled by default when creating a new world.' },
+    'max-chained-neighbor-updates': { zh: '连锁方块更新最大数量，用于防止红石等造成无限递归更新。', en: 'Maximum chained neighbor updates to prevent runaway block updates.' },
+    'log-ips': { zh: '是否在服务器日志中记录玩家 IP 地址。', en: 'Log player IP addresses in the server log.' },
+    'region-file-compression': { zh: '区域文件压缩格式：deflate 或 lz4。修改只影响新保存的区块。', en: 'Region file compression: deflate or lz4. Affects newly saved chunks.' },
+    'pause-when-empty-seconds': { zh: '无人在线多少秒后暂停服务器，0 表示不自动暂停。', en: 'Seconds without players before pausing the server; 0 disables.' },
+    'accepts-transfers': { zh: '是否接受从其他服务器转移过来的玩家。', en: 'Accept players transferred from other servers.' },
+    'enable-code-of-conduct': { zh: '是否启用行为准则提示/检查。', en: 'Enable code-of-conduct acknowledgement.' },
+    'bug-report-link': { zh: '客户端崩溃报告界面显示的自定义反馈链接。', en: 'Custom bug report link shown in the client crash screen.' },
+    'text-filtering-config': { zh: '文本过滤配置地址，用于聊天内容过滤服务。', en: 'Text filtering configuration endpoint for chat filtering.' },
+    'text-filtering-version': { zh: '文本过滤配置版本号。', en: 'Text filtering configuration version.' },
+    'management-server-enabled': { zh: '是否启用 26.x 新版管理服务（Management Server）。', en: 'Enable the 26.x Management Server.' },
+    'management-server-host': { zh: '管理服务监听的主机地址。', en: 'Host address for the Management Server.' },
+    'management-server-port': { zh: '管理服务监听端口。', en: 'Port for the Management Server.' },
+    'management-server-secret': { zh: '管理服务认证密钥，请妥善保管。', en: 'Authentication secret for the Management Server.' },
+    'management-server-allowed-origins': { zh: '允许访问管理服务的跨域来源列表。', en: 'Allowed origins for Management Server requests.' },
+    'management-server-tls-enabled': { zh: '是否为管理服务启用 TLS/HTTPS。', en: 'Enable TLS/HTTPS for the Management Server.' },
+    'management-server-tls-keystore': { zh: '管理服务 TLS 密钥库文件路径。', en: 'Path to the Management Server TLS keystore.' },
+    'management-server-tls-keystore-password': { zh: '管理服务 TLS 密钥库密码。', en: 'Password for the Management Server TLS keystore.' },
+    'status-heartbeat-interval': { zh: '状态心跳上报间隔（秒）。', en: 'Status heartbeat interval in seconds.' },
+    'chat-spam-threshold-seconds': { zh: '聊天刷屏阈值（秒）：玩家连续发送聊天时，每条消息累计增加的冷却秒数，默认 10。26.2+ 新增属性。', en: 'Chat spam threshold in seconds: cooldown added per chat message; default 10. Added in 26.2+.' },
+    'command-spam-threshold-seconds': { zh: '命令刷屏阈值（秒）：玩家连续执行命令时每条命令累计增加的冷却秒数，默认 10。26.2+ 新增属性。', en: 'Command spam threshold in seconds: cooldown added per command; default 10. Added in 26.2+.' },
+    'debug': { zh: '是否启用调试日志输出。', en: 'Enable debug logging output.' },
+    'enable-command-block': { zh: '是否允许使用命令方块。', en: 'Enable command blocks.' }
+};
+
 export default {
     template: `
-    <div>
+    <div class="server-properties-view">
         <div class="page-header d-flex justify-content-between align-items-center">
             <h3 class="m-0 fw-bold">{{ $t('properties.title').split(' (')[0] }}</h3>
             <div class="btn-group" v-if="!notFound">
                 <button class="btn btn-outline-secondary" @click="toggleEditMode">
                     <i class="fa-solid" :class="editMode==='gui'?'fa-code':'fa-sliders'"></i>
-                    <span class="d-none d-md-inline ms-1">{{ editMode==='gui' ? 'Text Mode' : 'GUI Mode' }}</span>
+                    <span class="d-none d-md-inline ms-1">{{ editMode==='gui' ? $t('common.text_mode') : $t('common.gui_mode') }}</span>
                 </button>
                 <button class="btn btn-success" @click="saveConfig" :disabled="saving">
                     <span v-if="saving" class="spinner-border spinner-border-sm me-1"></span>
@@ -75,7 +158,7 @@ export default {
         </div>
 
         <template v-else>
-            <div class="card mb-4 border-secondary-subtle">
+            <div class="card mb-4 border-secondary-subtle server-icon-card">
                 <div class="card-header bg-body-tertiary fw-bold">{{ $t('properties.server_icon') }}</div>
                 <div class="card-body d-flex align-items-center gap-4">
                     <div class="position-relative">
@@ -100,15 +183,16 @@ export default {
             </div>
 
             <div v-if="editMode === 'gui'" class="pb-4">
-                <div class="mb-3 d-flex justify-content-between align-items-center gap-3 flex-wrap">
-                    <div class="input-group input-group-sm flex-grow-1" style="min-width: 200px;">
+                <div class="mb-3 prop-filter-row d-flex justify-content-between align-items-center gap-2 flex-nowrap">
+                    <div class="input-group input-group-sm flex-grow-1 prop-filter-input" style="min-width: 0;">
                         <span class="input-group-text bg-body-tertiary border-end-0"><i class="fa-solid fa-search text-muted"></i></span>
                         <input type="text" class="form-control border-start-0" :placeholder="$t('properties.filter')" v-model="filterText">
                     </div>
-                    <div class="form-check form-switch m-0 flex-shrink-0 d-flex align-items-center gap-2">
+                    <div class="form-check form-switch m-0 flex-shrink-0 d-flex align-items-center gap-1 prop-advanced-toggle">
                         <input class="form-check-input" type="checkbox" id="advancedPropToggle" v-model="showAdvancedProperties" style="cursor: pointer;">
-                        <label class="form-check-label small fw-bold text-muted" for="advancedPropToggle" style="cursor: pointer; user-select: none;">
-                            {{ $t('properties.show_advanced') || '显示高级参数 (Show Advanced)' }}
+                        <label class="form-check-label small fw-bold text-muted text-nowrap" for="advancedPropToggle" style="cursor: pointer; user-select: none;">
+                            <span class="d-none d-sm-inline">{{ $t('properties.show_advanced') || '显示高级参数 (Show Advanced)' }}</span>
+                            <span class="d-inline d-sm-none">{{ store.lang === 'zh' ? '高级' : 'Expert' }}</span>
                         </label>
                     </div>
                 </div>
@@ -120,13 +204,22 @@ export default {
                                 {{ $t(group.titleKey) }}
                                 <span class="badge bg-secondary ms-2">{{ group.items.length }}</span>
                             </div>
-                            <div class="card-body">
-                                <div v-for="prop in group.items" :key="prop.key" class="mb-3 row align-items-center">
-                                    <label class="col-sm-5 col-form-label small text-break" :title="prop.key">
-                                        {{ getLabel(prop.key) }}
+                            <div class="card-body prop-group-body">
+                                <div v-for="prop in group.items" :key="prop.key" class="prop-row">
+                                    <label class="prop-label small text-break" :title="prop.key">
+                                        <span class="prop-label-text">{{ getLabel(prop.key) }}</span>
+                                        <span class="prop-info d-none d-md-inline-flex" tabindex="0" :aria-label="getPropertyDescription(prop.key)">
+                                            <i class="fa-solid fa-circle-info"></i>
+                                            <span class="prop-info-tip" role="tooltip">
+                                                <span class="prop-info-title">{{ getLabel(prop.key) }}</span>
+                                                <code class="prop-info-key">{{ prop.key }}</code>
+                                                <span class="prop-info-desc">{{ getPropertyDescription(prop.key) }}</span>
+                                                <span class="prop-info-foot">{{ store.lang === 'zh' ? '修改后需重启服务器生效' : 'Restart server to apply changes' }}</span>
+                                            </span>
+                                        </span>
                                     </label>
-                                    <div class="col-sm-7">
-                                        <div v-if="prop.type === 'boolean'" class="form-check form-switch">
+                                    <div class="prop-control">
+                                        <div v-if="prop.type === 'boolean'" class="form-check form-switch prop-switch">
                                             <input class="form-check-input" type="checkbox" v-model="formModel[prop.key]">
                                         </div>
                                         <CustomSelect v-else-if="prop.type === 'select'" v-model="formModel[prop.key]" :options="prop.options" size="sm" />
@@ -318,6 +411,26 @@ export default {
             </div>
         </div>
         <div class="modal-backdrop fade" :class="{ show: fabricModalVisible }" v-if="fabricModalVisible"></div>
+
+        <!-- 移动端悬浮球工具栏 -->
+        <template v-if="!notFound">
+            <div v-if="mobileToolbarOpen" class="mobile-fab-backdrop d-md-none" @click="mobileToolbarOpen = false"></div>
+            <div class="mobile-action-panel d-md-none" :class="{ open: mobileToolbarOpen }">
+                <div class="mobile-action-grid">
+                    <button type="button" class="mobile-action-item" @click="toggleEditMode(); mobileToolbarOpen = false">
+                        <i class="fa-solid" :class="editMode==='gui'?'fa-code':'fa-sliders'"></i>
+                        {{ editMode==='gui' ? $t('common.text_mode') : $t('common.gui_mode') }}
+                    </button>
+                    <button type="button" class="mobile-action-item" :disabled="saving" @click="saveConfig(); mobileToolbarOpen = false">
+                        <span v-if="saving" class="spinner-border spinner-border-sm"></span>
+                        <i v-else class="fa-solid fa-save text-success"></i>{{ $t('common.save') }}
+                    </button>
+                </div>
+            </div>
+            <button type="button" class="mobile-action-fab d-md-none" :class="{ active: mobileToolbarOpen }" @click="mobileToolbarOpen = !mobileToolbarOpen" :aria-label="$t('common.actions')">
+                <i class="fa-solid fa-sliders"></i>
+            </button>
+        </template>
     </div>
     `,
     setup() {
@@ -327,6 +440,7 @@ export default {
         const formModel = reactive({});
         const filterText = ref('');
         const saving = ref(false);
+        const mobileToolbarOpen = ref(false);
         const iconUrl = ref('/api/server/icon');
         const iconInput = ref(null);
         const hasCustomIcon = ref(false);
@@ -380,6 +494,17 @@ export default {
         const rawProperties = ref([]);
         const rawGroups = ref([]);
         const rawSchema = ref({});
+
+        const getPropertyDescription = (key) => {
+            const lang = store.lang === 'en' ? 'en' : 'zh';
+            const entry = PROPERTY_DESCRIPTIONS[key];
+            if (entry) return typeof entry === 'string' ? entry : (entry[lang] || entry.zh || entry.en || '');
+            const schema = rawSchema.value?.[key];
+            if (lang === 'en') {
+                return `Configuration entry "${key}" in server.properties${schema?.type ? ` (${schema.type})` : ''}.`;
+            }
+            return `server.properties 中的配置项 ${key}${schema?.type ? `（${schema.type}）` : ''}。`;
+        };
 
         const getLabel = (key) => {
             // 先尝试使用 $t，如果返回的是键本身，则直接返回键
@@ -691,7 +816,7 @@ export default {
             modalLoaderType, isPluginLoader, formatLoaderName, pluginLoaderTypes, moddedLoaderTypes, vanillaLoaderTypes,
             selectModalLoaderType, handleMcChange,
             openFabricModal, closeFabricModal, fetchLoaderVersions, changeLoaderVersion, store,
-            filterText, visibleGroups, getLabel, saving, showAdvancedProperties
+            filterText, visibleGroups, getLabel, getPropertyDescription, saving, showAdvancedProperties, mobileToolbarOpen
         };
     }
 };

@@ -484,7 +484,13 @@ const app = createApp({
                         store.stats.loaderType = s.loaderType || 'fabric';
                         store.stats.backupStrategy = s.backupStrategy;
                         store.stats.autoBackupEnabled = s.autoBackupEnabled;
+                        store.stats.autoBackupMode = s.autoBackupMode;
                         store.stats.autoBackupInterval = s.autoBackupInterval;
+                        store.stats.autoBackupIntervalHours = s.autoBackupIntervalHours;
+                        store.stats.autoBackupIntervalMinutes = s.autoBackupIntervalMinutes;
+                        store.stats.autoBackupScheduleTime = s.autoBackupScheduleTime;
+                        store.stats.autoBackupScheduleDays = s.autoBackupScheduleDays;
+                        store.stats.autoBackupOnlyIfPlayersOnline = s.autoBackupOnlyIfPlayersOnline;
                         store.stats.maxBackupCount = s.maxBackupCount;
                         if (s.isSetup !== undefined && !store.isInstallingCore) {
                             if (!store.isSetup || s.isSetup) {

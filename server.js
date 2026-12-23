@@ -13,11 +13,11 @@ const path = require('path');
 const session = require('express-session');
 const bodyParser = require('body-parser');
 const { authenticator } = require('otplib');
-const QRCode = require('qrcode');
 const fs = require('fs-extra');
 const multer = require('multer');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const QRCode = require('qrcode');
 const os = require('os');
 const si = require('systeminformation');
 const PropertiesReader = require('properties-reader');
@@ -26,7 +26,7 @@ const AdmZip = require('adm-zip');
 const { pipeline } = require('node:stream/promises');
 const { Transform } = require('stream');
 const PluginLoader = require('./plugin-loader');
-const { adaptCommand, normalizeMinecraftLogLine, getServerVersion } = require('./mc-compat.js');
+const { adaptCommand, normalizeMinecraftLogLine, getServerVersion, getRequiredJavaVersion, parseJavaFeatureVersion } = require('./mc-compat.js');
 const sharp = require('sharp');
 // 限制 sharp 底层 libvips C++ 原生缓存与并发线程数，避免占用 50MB+ 原生内存常驻
 try {
@@ -35,9 +35,9 @@ try {
 } catch (_) {}
 
 const pkgInfo = (() => {
-    try { return require('./package.json'); } catch (e) { return { version: '2.6.8' }; }
+    try { return require('./package.json'); } catch (e) { return { version: '2.6.9' }; }
 })();
-const APP_VERSION = pkgInfo.version || '2.6.8';
+const APP_VERSION = pkgInfo.version || '2.6.9';
 const STARTUP_TIME = Date.now();
 const APP_CODENAME = 'Universal Multi-Architecture Support';
 const MODRINTH_UA = `CloudSpeak/4YPanel/${APP_VERSION} (henvei@cloudspeak.com)`;
@@ -1722,6 +1722,8 @@ if (!isSingleProcess && cluster.isPrimary) {
             const state = {
                 process: null,
                 onlinePlayers: new Set(),
+                playerConnections: new Map(),
+                lastKnownPings: new Map(),
                 logHistory: [],
                 detectedVersion: { mc: 'Unknown', loader: 'Unknown' },
                 javaVersion: '',
@@ -1825,26 +1827,33 @@ if (!isSingleProcess && cluster.isPrimary) {
         }
     };
 
-    // Helper: Select Best Installed Java Path matching version requirements
-    const selectBestJava = (requiredVer) => {
+    // Helper: 取得已安装 Java 的 entry（优先精确匹配，其次选择 >= 要求版本的最小兼容版本）
+    const findBestJavaInstallation = (requiredVer) => {
         try {
             const data = readJavaInstalled();
             const installations = data.installations || [];
-            const match = installations.find(j => {
-                const verStr = (j.version || '').toLowerCase();
-                if (requiredVer === 17) {
-                    return verStr.includes('17.') || verStr.startsWith('17');
-                } else if (requiredVer === 8) {
-                    return verStr.includes('1.8.') || verStr.startsWith('8.') || verStr.startsWith('8');
-                } else if (requiredVer === 21) {
-                    return verStr.includes('21.') || verStr.startsWith('21');
-                }
-                return false;
-            });
-            return match ? match.path : '';
+            const required = Number(requiredVer);
+            if (!Number.isFinite(required)) return null;
+            const candidates = [];
+            for (const j of installations) {
+                const feat = parseJavaFeatureVersion(j && (j.featureVersion !== undefined ? j.featureVersion : j.version));
+                if (!Number.isFinite(feat)) continue;
+                candidates.push({ entry: j, feature: feat });
+            }
+            const exact = candidates.find(c => c.feature === required);
+            if (exact) return exact.entry;
+            const newer = candidates.filter(c => c.feature > required).sort((a, b) => a.feature - b.feature);
+            return newer.length ? newer[0].entry : null;
         } catch (e) {
-            return '';
+            return null;
         }
+    };
+
+    // Helper: Select Best Installed Java Path matching version requirements
+    const selectBestJava = (requiredVer) => {
+        const match = findBestJavaInstallation(requiredVer);
+        if (!match) return '';
+        return match.path || (match.javaPath ? path.dirname(path.dirname(match.javaPath)) : '');
     };
 
     // Helper: Trigger registered Webhooks
@@ -2046,7 +2055,7 @@ if (!isSingleProcess && cluster.isPrimary) {
         io
     });
     scrollEngine.init().catch(err => console.error('[ScrollEngine] 初始化异常:', err));
-    scrollEngine.registerRoutes(app, requireAuth, withInstance);
+    scrollEngine.registerRoutes(app, requireAuth, withInstance, requirePermission);
 
     const getPluginPermission = (pluginId) => {
         if (pluginId.includes('backup')) {
@@ -2373,8 +2382,12 @@ if (!isSingleProcess && cluster.isPrimary) {
                 io.emit('instances_update', allInstancesStatus);
 
                 // Backward compatibility: emit system_stats based on active instance
-                const activeId = instanceConfig.activeInstanceId || 'default';
+                let activeId = instanceConfig.activeInstanceId || 'default';
+                if (instanceConfig.instances.length > 0 && !instanceConfig.instances.find(i => i.id === activeId)) {
+                    activeId = instanceConfig.instances[0].id;
+                }
                 const activeStatus = allInstancesStatus.find(s => s.id === activeId) || allInstancesStatus[0];
+                if (!activeStatus) return;
                 const activeInstState = getOrCreateInstanceState(activeId);
                 const activeInst = instanceConfig.instances.find(i => i.id === activeId);
 
@@ -2534,15 +2547,16 @@ if (!isSingleProcess && cluster.isPrimary) {
     });
 
     app.post('/api/instances/select', requireAuth, (req, res) => {
-        const { id } = req.body;
-        if (!instanceConfig.instances.find(i => i.id === id)) return res.status(404).json({ error: '实例不存在' });
+        const id = req.body?.id || req.body?.instanceId;
+        if (!id || !instanceConfig.instances.find(i => i.id === id)) return res.status(404).json({ error: '实例不存在' });
         instanceConfig.activeInstanceId = id;
         saveInstances(instanceConfig);
         res.json({ success: true });
     });
 
     app.post('/api/instances/rename', requireAdmin, (req, res) => {
-        const { id, name } = req.body;
+        const id = req.body?.id || req.body?.instanceId;
+        const { name } = req.body || {};
         const inst = instanceConfig.instances.find(i => i.id === id);
         if (!inst) return res.status(404).json({ error: '实例不存在' });
         inst.name = name;
@@ -2551,7 +2565,7 @@ if (!isSingleProcess && cluster.isPrimary) {
     });
 
     app.post('/api/instances/delete', requireAdmin, async (req, res) => {
-        const { id } = req.body;
+        const id = req.body?.id || req.body?.instanceId;
         if (instanceConfig.instances.length <= 1) {
             return res.status(400).json({ error: '无法删除最后一个实例' });
         }
@@ -2664,8 +2678,8 @@ if (!isSingleProcess && cluster.isPrimary) {
             const osType = 'linux';
 
             // Get available feature versions from Adoptium API
-            let featureVersions = [8, 11, 17, 21, 22]; // Fallback
-            let ltsVersions = [8, 11, 17, 21];
+            let featureVersions = [8, 11, 17, 21, 25]; // Fallback
+            let ltsVersions = [8, 11, 17, 21, 25];
             try {
                 const infoUrl = `${ADOPTIUM_SOURCES.adoptium}/info/available_releases`;
                 const infoResp = await axios.get(infoUrl, { timeout: 10000, headers: { 'User-Agent': MODRINTH_UA } });
@@ -2985,43 +2999,47 @@ if (!isSingleProcess && cluster.isPrimary) {
 
     // POST /api/java/add-local — 添加本地 Java 路径
     app.post('/api/java/add-local', requireAdmin, async (req, res) => {
-        const { javaPath: localPath } = req.body;
-        if (!localPath) return res.status(400).json({ error: '参数不完整' });
+        try {
+            const { javaPath: localPath } = req.body || {};
+            if (!localPath) return res.status(400).json({ error: '参数不完整' });
 
-        const detectedVer = await checkJavaVersion(localPath);
-        if (detectedVer === 'Not Installed') {
-            return res.status(400).json({ error: '指定路径无法运行 Java: ' + localPath });
+            const detectedVer = await checkJavaVersion(localPath);
+            if (detectedVer === 'Not Installed') {
+                return res.status(400).json({ error: '指定路径无法运行 Java: ' + localPath });
+            }
+
+            // Parse feature version from detected version (handles 1.8 -> 8, 11 -> 11)
+            const fvMatch = detectedVer.match(/^(\d+)(?:\.(\d+))?/);
+            let featureVersion = 0;
+            if (fvMatch) {
+                const major = parseInt(fvMatch[1]);
+                const minor = fvMatch[2] ? parseInt(fvMatch[2]) : 0;
+                featureVersion = (major === 1 && minor > 0) ? minor : major;
+            }
+
+            const id = `local-${Date.now()}`;
+            const data = readJavaInstalled();
+
+            // Prevent duplicate paths
+            if (data.installations.find(i => i.javaPath === localPath)) {
+                return res.status(400).json({ error: '该路径已添加' });
+            }
+
+            data.installations.push({
+                id,
+                version: detectedVer,
+                vendor: 'Local',
+                featureVersion,
+                path: path.dirname(path.dirname(localPath)), // assume bin/java
+                javaPath: localPath,
+                source: 'local',
+                installedAt: new Date().toISOString()
+            });
+            writeJavaInstalled(data);
+            res.json({ success: true, version: detectedVer });
+        } catch (e) {
+            res.status(500).json({ error: e.message });
         }
-
-        // Parse feature version from detected version (handles 1.8 -> 8, 11 -> 11)
-        const fvMatch = detectedVer.match(/^(\d+)(?:\.(\d+))?/);
-        let featureVersion = 0;
-        if (fvMatch) {
-            const major = parseInt(fvMatch[1]);
-            const minor = fvMatch[2] ? parseInt(fvMatch[2]) : 0;
-            featureVersion = (major === 1 && minor > 0) ? minor : major;
-        }
-
-        const id = `local-${Date.now()}`;
-        const data = readJavaInstalled();
-
-        // Prevent duplicate paths
-        if (data.installations.find(i => i.javaPath === localPath)) {
-            return res.status(400).json({ error: '该路径已添加' });
-        }
-
-        data.installations.push({
-            id,
-            version: detectedVer,
-            vendor: 'Local',
-            featureVersion,
-            path: path.dirname(path.dirname(localPath)), // assume bin/java
-            javaPath: localPath,
-            source: 'local',
-            installedAt: new Date().toISOString()
-        });
-        writeJavaInstalled(data);
-        res.json({ success: true, version: detectedVer });
     });
 
     // GET /api/java/detect — 检测系统 Java
@@ -3179,14 +3197,7 @@ if (!isSingleProcess && cluster.isPrimary) {
                 writer.on('error', reject);
             });
 
-            // 先卸载原先的插件以防文件冲突与旧实例占用
-            try {
-                await pluginLoader.uninstall(pluginId);
-            } catch (err) {
-                // 如果是新安装，卸载失败可以忽略
-            }
-
-            // 执行新版本热安装
+            // 执行新版本热安装（install 内部会先卸载旧实例、备份并恢复 data/ 目录，再热加载）
             const manifest = await pluginLoader.install(tempZipPath);
 
             // 清理下载的 ZIP 压缩包
@@ -3372,16 +3383,17 @@ if (!isSingleProcess && cluster.isPrimary) {
             const { pluginId, values } = req.body;
             if (!pluginId) return res.status(400).json({ error: '缺少插件 ID' });
             if (!values || typeof values !== 'object') return res.status(400).json({ error: '缺少设置值' });
-            const ok = pluginLoader.updatePluginSettings(pluginId, values);
-            if (!ok) return res.status(404).json({ error: '插件设置未注册或插件不存在' });
-            res.json({ success: true });
+            const result = pluginLoader.updatePluginSettings(pluginId, values);
+            if (result === false) return res.status(404).json({ error: '插件设置未注册或插件不存在' });
+            if (result && result.success === false) return res.status(400).json({ error: result.error || '设置值无效' });
+            res.json({ success: true, values: result && result.values ? result.values : undefined });
         } catch (e) {
             res.status(500).json({ error: e.message });
         }
     });
 
     app.get('/api/plugins/version', requireAuth, (req, res) => {
-        res.json({ version: PluginLoader.API_VERSION || '2.0.0' });
+        res.json({ version: PluginLoader.API_VERSION || '2.1.0' });
     });
 
 
@@ -4083,6 +4095,24 @@ threaded_server_support=false
         throw lastError || new Error(`请求失败: ${url}`);
     };
 
+    let fabricInstallerVersionCache = { version: '2.0.1', ts: 0 };
+    const getFabricInstallerVersion = async () => {
+        const now = Date.now();
+        if (now - fabricInstallerVersionCache.ts < 60 * 60 * 1000) return fabricInstallerVersionCache.version;
+        try {
+            const list = await fetchExternalJson('https://meta.fabricmc.net/v2/versions/installer', {
+                headers: { 'User-Agent': USER_AGENT_PANEL }
+            }, 2);
+            const stable = Array.isArray(list) ? list.find(x => x && x.stable) || list[0] : null;
+            if (stable && stable.version) {
+                fabricInstallerVersionCache = { version: String(stable.version), ts: now };
+                return fabricInstallerVersionCache.version;
+            }
+        } catch (_) {}
+        fabricInstallerVersionCache.ts = now;
+        return fabricInstallerVersionCache.version;
+    };
+
     // --- 2. PaperMC (Downloads API v3) ---
     const fetchPaperMcVersions = async () => {
         const respData = await fetchExternalJson('https://fill.papermc.io/v3/projects/paper', {
@@ -4187,7 +4217,11 @@ threaded_server_support=false
             if (v.includes('-beta')) continue;
             const parts = v.split('.');
             if (parts.length >= 2) {
-                const mcVer = '1.' + parts[0] + '.' + parts[1];
+                const major = parseInt(parts[0], 10);
+                // 26.x 起 NeoForge 版本号直接为 <MC主版本>.<MC次版本>.<构建号>；旧版本仍为 1.<minor>.<patch>
+                const mcVer = (Number.isFinite(major) && major >= 26)
+                    ? `${parts[0]}.${parts[1]}`
+                    : '1.' + parts[0] + '.' + parts[1];
                 mcVersions.add(mcVer);
             }
         }
@@ -4596,6 +4630,19 @@ threaded_server_support=false
         const versionFile = path.join(instDir, 'server-version.json');
         const oldJarBackup = targetJar + '.bak';
 
+        // 按目标 Minecraft 版本自动选择兼容的 Java（例如 MC 26.x 需要 Java 25+）
+        const requiredJava = getRequiredJavaVersion(gameVersion);
+        if (requiredJava && instConf) {
+            const bestJava = selectBestJava(requiredJava);
+            if (bestJava && instConf.javaPath !== bestJava) {
+                instConf.javaPath = bestJava;
+                saveInstances(instanceConfig);
+                appendLog(instanceId, `[系统] 检测到 Minecraft ${gameVersion} 需要 Java ${requiredJava}+，已自动选择 Java: ${bestJava}\n`);
+            } else if (!bestJava) {
+                appendLog(instanceId, `[提示] Minecraft ${gameVersion} 需要 Java ${requiredJava}+，当前未检测到已安装的兼容 Java，请前往“Java 管理”安装 Java ${requiredJava}。\n`);
+            }
+        }
+
         instState.metaCache = null;
         updateSetupProgress(instanceId, {
             isInstalling: true,
@@ -4622,7 +4669,8 @@ threaded_server_support=false
             if (loaderType === 'fabric') {
                 const encodedGame = encodeURIComponent(String(gameVersion));
                 const encodedLoader = encodeURIComponent(String(loaderVersion));
-                const installerUrl = `https://meta.fabricmc.net/v2/versions/loader/${encodedGame}/${encodedLoader}/1.0.1/server/jar`;
+                const fabricInstallerVersion = await getFabricInstallerVersion();
+                const installerUrl = `https://meta.fabricmc.net/v2/versions/loader/${encodedGame}/${encodedLoader}/${encodeURIComponent(fabricInstallerVersion)}/server/jar`;
                 appendLog(instanceId, `[系统] 开始下载 Fabric 服务端启动器...\n`);
                 await downloadWithProgress(instanceId, installerUrl, targetJar, {
                     stepText: '正在下载 Fabric 服务端启动器...',
@@ -5874,6 +5922,84 @@ threaded_server_support=false
         return isPathInside(fullPath, GLOBAL_BACKUP_DIR);
     };
 
+    // 读取备份 zip 的条目清单（不解压内容；优先使用系统 unzip -Z1，避免大文件读入内存）
+    const listBackupEntries = async (zipPath) => {
+        try {
+            const { execFile } = require('child_process');
+            const out = await new Promise((resolve, reject) => {
+                execFile('unzip', ['-Z1', zipPath], { maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
+                    if (err) reject(err); else resolve(String(stdout || ''));
+                });
+            });
+            return out.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        } catch (_) {
+            try {
+                const zip = new AdmZip(zipPath);
+                return zip.getEntries().map(e => e.entryName).filter(Boolean);
+            } catch (_) {
+                return [];
+            }
+        }
+    };
+
+    const buildBackupManifest = (entries) => {
+        const dataSet = new Set();
+        const javaSet = new Set();
+        const instanceSet = new Set();
+        for (const raw of (entries || [])) {
+            const name = String(raw || '').replace(/^(\.\/)+/, '').replace(/^\/+/, '');
+            if (!name || name.startsWith('__MACOSX/')) continue;
+            const parts = name.split('/').filter(Boolean);
+            if (!parts.length) continue;
+            if (parts[0] === 'data') {
+                if (parts[1] === 'java') {
+                    if (parts[2]) javaSet.add(parts[2]);
+                } else if (parts[1]) {
+                    dataSet.add(parts[1]);
+                }
+            } else if (parts[0] === 'instances') {
+                if (parts[1]) instanceSet.add(parts[1]);
+            }
+        }
+        const sortNames = arr => [...arr].sort((a, b) => a.localeCompare(b));
+        return {
+            data: sortNames(dataSet),
+            java: sortNames(javaSet),
+            instances: sortNames(instanceSet)
+        };
+    };
+
+    const summarizeBackupMetaOptions = (manifest) => ({
+        configs: manifest.data.length > 0,
+        java: manifest.java,
+        instances: manifest.instances
+    });
+
+    const normalizeRestoreSelection = (selection) => {
+        if (!selection || typeof selection !== 'object') return null;
+        const cleanNames = (arr) => {
+            if (!Array.isArray(arr)) return [];
+            const out = [];
+            const seen = new Set();
+            for (const raw of arr) {
+                if (typeof raw !== 'string') continue;
+                const name = raw.trim();
+                if (!name || name === '.' || name === '..') continue;
+                if (name.includes('/') || name.includes('\\') || name.includes('\0')) continue;
+                if (path.basename(name) !== name) continue;
+                if (seen.has(name)) continue;
+                seen.add(name);
+                out.push(name);
+            }
+            return out;
+        };
+        const data = cleanNames(selection.data).filter(n => n !== 'java');
+        const java = cleanNames(selection.java);
+        const instances = cleanNames(selection.instances);
+        if (!data.length && !java.length && !instances.length) return { data: [], java: [], instances: [], empty: true };
+        return { data, java, instances, empty: false };
+    };
+
     /**
      * 高可用、无损系统备份解压管道
      * 1. 优先调用系统原生 unzip，重置 UNZIP/ZIPINFO 环境变量，100% 还原 0755 权限与符号链接，且流式解压无需将数 GB 读入 V8 堆内存；
@@ -6159,7 +6285,8 @@ threaded_server_support=false
         try {
             await fs.move(req.file.path, targetPath, { overwrite: true });
             const metaPath = targetPath + '.meta.json';
-            await fs.writeJson(metaPath, { note: '导入的备份', createdAt: new Date() }, { spaces: 2 });
+            const manifest = buildBackupManifest(await listBackupEntries(targetPath));
+            await fs.writeJson(metaPath, { note: '导入的备份', createdAt: new Date(), options: summarizeBackupMetaOptions(manifest) }, { spaces: 2 });
             res.json({ success: true, filename: path.basename(targetPath) });
         } catch (e) { res.status(500).json({ error: e.message }); }
     };
@@ -6233,7 +6360,8 @@ threaded_server_support=false
             }
 
             const metaJsonPath = finalPath + '.meta.json';
-            await fs.writeJson(metaJsonPath, { note: '导入的备份', createdAt: new Date() }, { spaces: 2 });
+            const manifest = buildBackupManifest(await listBackupEntries(finalPath));
+            await fs.writeJson(metaJsonPath, { note: '导入的备份', createdAt: new Date(), options: summarizeBackupMetaOptions(manifest) }, { spaces: 2 });
             await fs.remove(chunkDir);
             res.json({ success: true, filename: path.basename(finalPath) });
         } catch (e) {
@@ -6252,15 +6380,57 @@ threaded_server_support=false
         } catch (e) { res.status(500).json({ error: e.message }); }
     };
 
+    app.get('/api/panel/backups/contents', requireBackupAccess, async (req, res) => {
+        const filename = req.query.filename;
+        if (!isSafeBackupFile(filename)) return res.status(400).json({ error: '非法的备份文件名' });
+        const zipPath = path.join(GLOBAL_BACKUP_DIR, filename);
+        if (!isPathInside(zipPath, GLOBAL_BACKUP_DIR)) return res.status(403).json({ error: 'Access Denied' });
+        if (!fs.existsSync(zipPath)) return res.status(404).json({ error: '备份文件不存在' });
+        try {
+            const entries = await listBackupEntries(zipPath);
+            const manifest = buildBackupManifest(entries);
+            let meta = {};
+            const metaPath = zipPath + '.meta.json';
+            if (fs.existsSync(metaPath)) {
+                try { meta = await fs.readJson(metaPath); } catch (_) {}
+            }
+            res.json({
+                filename,
+                note: meta.note || '',
+                createdAt: meta.createdAt || null,
+                options: meta.options || summarizeBackupMetaOptions(manifest),
+                manifest
+            });
+        } catch (e) {
+            res.status(500).json({ error: e.message });
+        }
+    });
+
     const handleBackupRestore = async (req, res) => {
-        const { filename } = req.body;
+        const { filename, selection } = req.body;
         if (!isSafeBackupFile(filename)) return res.status(400).json({ error: '非法的备份压缩包' });
         const zipPath = path.join(GLOBAL_BACKUP_DIR, filename);
         if (!isPathInside(zipPath, GLOBAL_BACKUP_DIR)) return res.status(403).json({ error: 'Access Denied' });
         if (!fs.existsSync(zipPath)) return res.status(404).json({ error: '备份文件不存在' });
 
+        let restoreSelection = null;
+        if (selection !== undefined && selection !== null) {
+            restoreSelection = normalizeRestoreSelection(selection);
+            if (!restoreSelection || restoreSelection.empty) {
+                return res.status(400).json({ error: '请至少选择一项要恢复的内容' });
+            }
+            const manifest = buildBackupManifest(await listBackupEntries(zipPath));
+            const missing = [];
+            for (const n of restoreSelection.data) if (!manifest.data.includes(n)) missing.push('data/' + n);
+            for (const n of restoreSelection.java) if (!manifest.java.includes(n)) missing.push('data/java/' + n);
+            for (const n of restoreSelection.instances) if (!manifest.instances.includes(n)) missing.push('instances/' + n);
+            if (missing.length) {
+                return res.status(400).json({ error: '备份中不包含所选内容: ' + missing.join(', ') });
+            }
+        }
+
         // 先返回响应告知前端回档已开始
-        res.json({ success: true, message: '回档流程已启动' });
+        res.json({ success: true, message: '回档流程已启动', selective: !!restoreSelection });
 
         // 异步执行完整的安全停机、解压与覆盖
         (async () => {
@@ -6309,18 +6479,77 @@ threaded_server_support=false
                 io.emit('restore_progress', { percent: 35, message: '正在解压备份文件...' });
                 await extractBackupArchive(zipPath, tempExtractDir);
 
-                // 3. 还原系统配置与运行时数据（整目录覆盖，保留 appearance, frp, scroll_storage 等）
-                io.emit('restore_progress', { percent: 65, message: '正在还原面板配置与运行时数据...' });
-                const dataRestoreDir = path.join(tempExtractDir, 'data');
-                if (fs.existsSync(dataRestoreDir)) {
-                    await fs.copy(dataRestoreDir, DATA_DIR, { overwrite: true });
-                }
+                if (!restoreSelection) {
+                    // 旧行为：整包回档
+                    // 3. 还原系统配置与运行时数据（整目录覆盖，保留 appearance, frp, scroll_storage 等）
+                    io.emit('restore_progress', { percent: 65, message: '正在还原面板配置与运行时数据...' });
+                    const dataRestoreDir = path.join(tempExtractDir, 'data');
+                    if (fs.existsSync(dataRestoreDir)) {
+                        await fs.copy(dataRestoreDir, DATA_DIR, { overwrite: true });
+                    }
 
-                // 4. 还原实例数据
-                io.emit('restore_progress', { percent: 85, message: '正在还原 Minecraft 实例数据...' });
-                const instancesRestoreDir = path.join(tempExtractDir, 'instances');
-                if (fs.existsSync(instancesRestoreDir)) {
-                    await fs.copy(instancesRestoreDir, INSTANCES_DIR, { overwrite: true });
+                    // 4. 还原实例数据
+                    io.emit('restore_progress', { percent: 85, message: '正在还原 Minecraft 实例数据...' });
+                    const instancesRestoreDir = path.join(tempExtractDir, 'instances');
+                    if (fs.existsSync(instancesRestoreDir)) {
+                        await fs.copy(instancesRestoreDir, INSTANCES_DIR, { overwrite: true });
+                    }
+                } else {
+                    const replacePath = async (src, dest) => {
+                        if (!fs.existsSync(src)) return false;
+                        await fs.ensureDir(path.dirname(dest));
+                        await fs.remove(dest).catch(() => {});
+                        await fs.copy(src, dest, { overwrite: true });
+                        return true;
+                    };
+
+                    // 3. 选择性还原面板配置与数据（顶层 data/* 项，逐项替换）
+                    const totalSelected = restoreSelection.data.length + restoreSelection.java.length + restoreSelection.instances.length;
+                    let doneCount = 0;
+                    const progress = () => Math.min(95, 50 + Math.round((doneCount / Math.max(1, totalSelected)) * 35));
+
+                    for (const item of restoreSelection.data) {
+                        const src = path.join(tempExtractDir, 'data', item);
+                        const dest = path.join(DATA_DIR, item);
+                        if (await replacePath(src, dest)) doneCount++;
+                        io.emit('restore_progress', { percent: progress(), message: `正在还原面板数据: ${item}...` });
+                    }
+
+                    // 4. 选择性还原 Java 环境
+                    for (const javaId of restoreSelection.java) {
+                        const src = path.join(tempExtractDir, 'data', 'java', javaId);
+                        const dest = path.join(DATA_DIR, 'java', javaId);
+                        await fs.ensureDir(path.dirname(dest));
+                        if (await replacePath(src, dest)) doneCount++;
+                        io.emit('restore_progress', { percent: progress(), message: `正在还原 Java 环境: ${javaId}...` });
+                    }
+
+                    // 5. 选择性还原 Minecraft 实例（干净替换该实例目录内容；但保留当前已有的 backups/ 与 panel.log）
+                    for (const instId of restoreSelection.instances) {
+                        const src = path.join(tempExtractDir, 'instances', instId);
+                        const dest = path.join(INSTANCES_DIR, instId);
+                        if (!fs.existsSync(src)) continue;
+                        const preserveNames = new Set(['backups', 'panel.log']);
+                        if (fs.existsSync(dest)) {
+                            const existingEntries = await fs.readdir(dest);
+                            for (const name of existingEntries) {
+                                if (preserveNames.has(name)) continue;
+                                await fs.remove(path.join(dest, name)).catch(() => {});
+                            }
+                        } else {
+                            await fs.ensureDir(dest);
+                        }
+                        await fs.copy(src, dest, {
+                            overwrite: true,
+                            filter: (item) => {
+                                const rel = path.relative(src, item);
+                                if (!rel) return true;
+                                return !preserveNames.has(rel.split(path.sep)[0]);
+                            }
+                        });
+                        doneCount++;
+                        io.emit('restore_progress', { percent: progress(), message: `正在还原实例数据: ${instId}...` });
+                    }
                 }
 
                 // 5. 校验并修复 Java 与可执行脚本权限（额外安全兜底）
@@ -6826,7 +7055,10 @@ threaded_server_support=false
         }
     });
 
-    // 统一玩家头像 API（多源容灾 + 本地磁盘持久缓存）
+    // 统一玩家头像 API（正版账号走 Mojang 官方 UUID + 正版皮肤源；第三方账号走 LittleSkin；磁盘缓存 + 并发去重）
+    const _avatarCacheDir = path.join(__dirname, 'data', 'avatar_cache');
+    const { resolveAvatarImage, detectImageMime, AVATAR_CACHE_VERSION } = require('./avatar-resolver.js');
+
     app.get('/api/avatar', async (req, res) => {
         try {
             const player = (req.query.player || '').trim();
@@ -6835,137 +7067,150 @@ threaded_server_support=false
                 return res.status(400).send('Invalid player');
             }
 
-            const cacheDir = path.join(__dirname, 'data', 'avatar_cache');
-            if (!fs.existsSync(cacheDir)) {
-                fs.mkdirSync(cacheDir, { recursive: true });
-            }
-
+            if (!fs.existsSync(_avatarCacheDir)) fs.mkdirSync(_avatarCacheDir, { recursive: true });
             const safeKey = player.toLowerCase();
-            const cacheFile = path.join(cacheDir, `${safeKey}_${size}.png`);
+            const cacheBase = path.join(_avatarCacheDir, `${safeKey}_${size}_${AVATAR_CACHE_VERSION}.img`);
 
-            // 本地缓存 24 小时有效 (支持 ?refresh=1 强制刷新)
-            const forceRefresh = req.query.refresh === '1' || req.query.force === '1';
-            if (!forceRefresh && fs.existsSync(cacheFile)) {
-                const stat = fs.statSync(cacheFile);
-                if (Date.now() - stat.mtimeMs < 24 * 3600 * 1000) {
-                    res.set('Content-Type', 'image/png');
-                    res.set('Cache-Control', 'public, max-age=86400');
-                    return res.sendFile(cacheFile);
-                }
-            }
-
-            const axios = require('axios');
-            const candidateUrls = [
-                `https://crafthead.net/avatar/${encodeURIComponent(player)}/${size}`,
-                `https://littleskin.cn/avatar/player/${encodeURIComponent(player)}?size=${size}`,
-                `https://skinsystem.ely.by/avatars/${encodeURIComponent(player)}.png`,
-                `https://skinsystem.ely.by/avatars/${encodeURIComponent(player)}`,
-                `https://minotar.net/helm/${encodeURIComponent(player)}/${size}`,
-                `https://mc-heads.net/avatar/${encodeURIComponent(player)}/${size}`,
-                `https://crafatar.com/avatars/${encodeURIComponent(player)}?size=${size}&overlay`
-            ];
-
-            let fetched = false;
-            for (const url of candidateUrls) {
+            const sendCached = () => {
                 try {
-                    const resp = await axios.get(url, {
-                        responseType: 'arraybuffer',
-                        timeout: 3000,
-                        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) 4ypanel/2.4.0' }
-                    });
-                    if (resp.status === 200 && resp.data && resp.data.length > 100) {
-                        const contentType = resp.headers['content-type'] || 'image/png';
-                        await fs.promises.writeFile(cacheFile, resp.data);
-                        res.set('Content-Type', contentType);
-                        res.set('Cache-Control', 'public, max-age=86400');
-                        res.send(resp.data);
-                        fetched = true;
-                        break;
-                    }
-                } catch {
-                    // 尝试下一个候选源
-                }
+                    const data = fs.readFileSync(cacheBase);
+                    const mime = detectImageMime(data) || 'image/png';
+                    res.set('Content-Type', mime);
+                    res.set('Cache-Control', 'public, max-age=3600');
+                    res.send(data);
+                    return true;
+                } catch (_) { return false; }
+            };
+
+            const forceRefresh = req.query.refresh === '1' || req.query.force === '1';
+            if (!forceRefresh && fs.existsSync(cacheBase)) {
+                const stat = fs.statSync(cacheBase);
+                if (Date.now() - stat.mtimeMs < 24 * 3600 * 1000 && sendCached()) return;
             }
 
-            if (!fetched) {
-                // 如果抓取失败但本地存在旧缓存，直接使用旧缓存
-                if (fs.existsSync(cacheFile)) {
-                    res.set('Content-Type', 'image/png');
-                    res.set('Cache-Control', 'public, max-age=300');
-                    return res.sendFile(cacheFile);
-                }
-                res.status(404).send('Avatar not found');
+            const result = await resolveAvatarImage(player, size);
+            if (result) {
+                try { await fs.promises.writeFile(cacheBase, result.data); } catch (_) {}
+                res.set('Content-Type', result.mime);
+                try { res.set('X-Avatar-Source', result.source || ''); } catch (_) {}
+                res.set('Cache-Control', 'public, max-age=3600');
+                return res.send(result.data);
             }
+
+            // 抓取失败时仅复用新版缓存，避免把历史缓存中的默认 Steve 误当真实头像
+            if (!forceRefresh && fs.existsSync(cacheBase) && sendCached()) return;
+            res.set('Cache-Control', 'no-store');
+            res.status(404).send('Avatar not found');
         } catch (e) {
             res.status(500).json({ error: e.message });
         }
     });
+
     app.get('/api/server/player-pings', requireAuth, withInstance, async (req, res) => {
         try {
             const instDir = req.instDir;
-            const pings = {};
-            const playerIps = {};
-            
-            const playersSamplePath = path.join(instDir, 'logs');
-            const latestLogPath = path.join(playersSamplePath, 'latest.log');
+            const state = req.instState;
+            if (!state.playerConnections) state.playerConnections = new Map();
+            if (!state.lastKnownPings) state.lastKnownPings = new Map();
+            const connections = new Map(state.playerConnections);
+            const legacyPings = {};
+
+            const latestLogPath = path.join(instDir, 'logs', 'latest.log');
             if (fs.existsSync(latestLogPath)) {
                 try {
                     const stat = fs.statSync(latestLogPath);
-                    const start = Math.max(0, stat.size - 65536);
+                    const maxRead = 512 * 1024;
+                    const startPos = Math.max(0, stat.size - maxRead);
+                    const len = Math.min(maxRead, stat.size);
                     const fd = fs.openSync(latestLogPath, 'r');
-                    const buf = Buffer.alloc(stat.size - start);
-                    fs.readSync(fd, buf, 0, buf.length, start);
+                    const buf = Buffer.alloc(len);
+                    fs.readSync(fd, buf, 0, len, startPos);
                     fs.closeSync(fd);
-                    const tail = buf.toString('utf8');
-                    const lines = tail.split('\n');
-                    for (const line of lines.slice(-500)) {
-                        // 1. Try to parse join/login IP address: Username[/127.0.0.1:54321] logged in
-                        const ipMatch = line.match(/\[Server thread\/INFO\]:\s+(\w+)\[\/([\d\.]+):\d+\]\s+logged in/);
-                        if (ipMatch) {
-                            playerIps[ipMatch[1]] = ipMatch[2];
+                    let tail = buf.toString('utf8');
+                    if (startPos > 0) {
+                        const nl = tail.indexOf('\n');
+                        if (nl >= 0) tail = tail.slice(nl + 1);
+                    }
+                    for (const line of tail.split('\n')) {
+                        const conn = line.match(/([A-Za-z0-9_]{1,16})\[\/(?:\[([^\]]+)\]|([^\s:\]]+)):(\d+)\]\s+logged in/i);
+                        if (conn) {
+                            connections.set(conn[1], { ip: conn[2] || conn[3], port: conn[4] });
+                            state.playerConnections.set(conn[1], { ip: conn[2] || conn[3], port: conn[4] });
                         }
-                        
-                        // 2. Parse any legacy latency logs: Username ... (35ms)
-                        const m = line.match(/\[(\d{2}:\d{2}:\d{2})\].*\[Server thread\/INFO\]:\s+(\w+)\s.*\((\d+)ms\)/);
-                        if (m) {
-                            pings[m[2]] = parseInt(m[3]);
+                        const left = line.match(/(?:^|\]:\s*)([A-Za-z0-9_]{1,16})\s+(?:left the game|lost connection)/i);
+                        if (left) {
+                            connections.delete(left[1]);
+                            state.playerConnections.delete(left[1]);
                         }
+                        const legacy = line.match(/\[Server thread\/INFO\]:\s+([A-Za-z0-9_]{1,16})\s.*?\((\d+)ms\)/);
+                        if (legacy) legacyPings[legacy[1]] = parseInt(legacy[2], 10);
                     }
                 } catch (_) {}
             }
-            
-            // 3. Try to get RTT from established sockets using ss command (Linux only, instant and non-blocking)
-            if (Object.keys(playerIps).length > 0) {
-                try {
-                    await new Promise((resolve) => {
-                        const { exec } = require('child_process');
-                        exec('ss -i -t -n state established', (err, stdout) => {
-                            if (!err && stdout) {
-                                const lines = stdout.split('\n');
-                                for (let i = 0; i < lines.length - 1; i++) {
-                                    const line = lines[i];
-                                    for (const [name, ip] of Object.entries(playerIps)) {
-                                        if (line.includes(ip)) {
-                                            const nextLine = lines[i + 1];
-                                            if (nextLine && nextLine.includes('rtt:')) {
-                                                const rttMatch = nextLine.match(/rtt:([\d\.]+)/);
-                                                if (rttMatch) {
-                                                    pings[name] = Math.round(parseFloat(rttMatch[1]));
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            resolve();
-                        });
+
+            const ssEntries = [];
+            try {
+                const { execFile } = require('child_process');
+                const out = await new Promise((resolve) => {
+                    execFile('ss', ['-i', '-t', '-n', 'state', 'established'], { timeout: 2500, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
+                        resolve(err ? '' : String(stdout || ''));
                     });
-                } catch (_) {}
-            }
-            
+                });
+                const lines = out.split('\n');
+                for (let i = 0; i < lines.length; i++) {
+                    const m = lines[i].match(/^\s*\d+\s+\d+\s+(\S+)\s+(\S+)/);
+                    if (!m) continue;
+                    let rtt = null;
+                    const inline = lines[i].match(/rtt:([\d.]+)/);
+                    if (inline) rtt = parseFloat(inline[1]);
+                    else if (lines[i + 1]) {
+                        const next = lines[i + 1].match(/rtt:([\d.]+)/);
+                        if (next) rtt = parseFloat(next[1]);
+                    }
+                    if (rtt !== null && Number.isFinite(rtt)) {
+                        ssEntries.push({ peer: m[2], rtt });
+                    }
+                }
+            } catch (_) {}
+
+            const normalizeIp = (ip) => String(ip || '').replace(/^::ffff:/i, '').replace(/^\[|\]$/g, '');
+            const splitAddr = (addr) => {
+                const str = String(addr || '');
+                if (str.startsWith('[')) {
+                    const idx = str.lastIndexOf(']:');
+                    if (idx > 0) return { host: str.slice(1, idx), port: str.slice(idx + 2) };
+                }
+                const idx = str.lastIndexOf(':');
+                if (idx > 0) return { host: str.slice(0, idx), port: str.slice(idx + 1) };
+                return { host: str, port: '' };
+            };
+            const parsedEntries = ssEntries.map(e => ({ ...splitAddr(e.peer), rtt: e.rtt }));
+
             const result = {};
-            for (const name of req.instState.onlinePlayers) {
-                result[name] = pings[name] !== undefined ? pings[name] : -1;
+            const now = Date.now();
+            for (const name of state.onlinePlayers) {
+                const conn = connections.get(name);
+                let ping = -1;
+                if (conn) {
+                    const cIp = normalizeIp(conn.ip);
+                    const cPort = String(conn.port || '');
+                    let hit = parsedEntries.find(e => normalizeIp(e.host) === cIp && String(e.port) === cPort);
+                    if (!hit) hit = parsedEntries.find(e => normalizeIp(e.host) === cIp);
+                    if (hit && Number.isFinite(hit.rtt)) ping = Math.round(hit.rtt * 10) / 10;
+                }
+                if (ping < 0 && legacyPings[name] !== undefined) ping = legacyPings[name];
+                if (ping < 0) {
+                    const last = state.lastKnownPings.get(name);
+                    if (last && now - last.ts < 20000) ping = last.ping;
+                }
+                if (ping >= 0) {
+                    state.lastKnownPings.set(name, { ping, ts: now });
+                }
+                result[name] = ping;
+            }
+            // 清理已离线玩家的记录
+            for (const name of Array.from(state.lastKnownPings.keys())) {
+                if (!state.onlinePlayers.has(name)) state.lastKnownPings.delete(name);
             }
             res.json(result);
         } catch (e) {
@@ -7063,7 +7308,7 @@ threaded_server_support=false
 
         const instConf = instanceConfig.instances.find(i => i.id === instanceId);
         const rawJavaPath = instConf.javaPath || appConfig.javaPath;
-        const javaPath = resolveJavaPath(rawJavaPath);
+        let javaPath = resolveJavaPath(rawJavaPath);
         const javaArgs = (instConf.javaArgs && instConf.javaArgs.length) ? instConf.javaArgs : appConfig.javaArgs;
         const loaderType = instConf.loaderType || 'fabric';
         let jarName = instConf.jarName || appConfig.jarName;
@@ -7111,7 +7356,7 @@ threaded_server_support=false
             }
         }
 
-        const javaVer = await checkJavaVersion(javaPath);
+        let javaVer = await checkJavaVersion(javaPath);
         if (javaVer === 'Not Installed') {
             instState.status = 'stopped';
             appendLog(instanceId, `[错误] Java 未找到: ${javaPath}\n`);
@@ -7119,15 +7364,53 @@ threaded_server_support=false
         }
         instState.javaVersion = javaVer;
 
+        // Java 版本预检：MC 26.x 需要 Java 25+，1.20.5+ 需要 Java 21+，1.17+ 需要 Java 17+
+        const mcVersion = getServerVersion(instDir, instState);
+        const requiredJava = getRequiredJavaVersion(mcVersion);
+        const currentJavaFeature = parseJavaFeatureVersion(javaVer);
+        if (requiredJava && currentJavaFeature && currentJavaFeature < requiredJava) {
+            const bestJavaEntry = findBestJavaInstallation(requiredJava);
+            if (bestJavaEntry) {
+                const bestJavaPath = resolveJavaPath(bestJavaEntry.javaPath || bestJavaEntry.path || '');
+                if (bestJavaPath && fs.existsSync(bestJavaPath)) {
+                    const bestJavaVer = await checkJavaVersion(bestJavaPath);
+                    appendLog(instanceId, `[系统] 当前 Java ${javaVer} 低于 Minecraft ${mcVersion} 需要的 Java ${requiredJava}，已自动切换为 Java ${bestJavaVer}\n`);
+                    javaPath = bestJavaPath;
+                    javaVer = bestJavaVer;
+                    instState.javaVersion = javaVer;
+                    if (instConf) {
+                        instConf.javaPath = bestJavaEntry.path || bestJavaEntry.javaPath;
+                        saveInstances(instanceConfig);
+                    }
+                }
+            }
+            if (!parseJavaFeatureVersion(javaVer) || parseJavaFeatureVersion(javaVer) < requiredJava) {
+                const msg = `当前 Java ${javaVer} 低于 Minecraft ${mcVersion} 需要的 Java ${requiredJava}，请前往“Java 管理”安装 Java ${requiredJava} 或更高版本后再启动`;
+                instState.status = 'stopped';
+                appendLog(instanceId, `[错误] ${msg}\n`);
+                return res.json({ success: false, errorType: 'java_version_incompatible', requiredJava, currentJava: javaVer, message: msg });
+            }
+        }
+
         const eulaPath = path.join(instDir, 'eula.txt');
         try { if (!await fs.pathExists(eulaPath) || !(await fs.readFile(eulaPath, 'utf8')).includes('eula=true')) await fs.writeFile(eulaPath, 'eula=true'); } catch (e) { }
 
         instState.onlinePlayers.clear();
+        instState.playerConnections.clear();
+        instState.lastKnownPings.clear();
         appendLog(instanceId, '[系统] --- 正在启动服务器 ---\n');
         appendLog(instanceId, `[系统] 使用 Java: ${javaPath} (版本: ${javaVer})\n`);
 
         try {
             let spawnCmd, spawnArgs, spawnOpts = { cwd: instDir };
+            // 让 Forge/NeoForge 的 run.sh / run.bat 也使用面板选择的 Java，而不是系统 PATH 中的默认 Java
+            if (path.isAbsolute(javaPath)) {
+                const javaBinDir = path.dirname(javaPath);
+                const env = { ...process.env };
+                env.PATH = javaBinDir + (env.PATH ? path.delimiter + env.PATH : '');
+                env.JAVA_HOME = path.dirname(javaBinDir);
+                spawnOpts.env = env;
+            }
 
             const runSh = path.join(instDir, 'run.sh');
             const runBat = path.join(instDir, 'run.bat');
@@ -7168,12 +7451,34 @@ threaded_server_support=false
                 if (instState.detectedVersion && instState.detectedVersion.mc === 'Unknown') {
                     const earlyVanilla = line.match(/Starting minecraft server version\s+(\S+)/i);
                     if (earlyVanilla) {
-                        instState.detectedVersion.mc = earlyVanilla[1];
+                        instState.detectedVersion.mc = earlyVanilla[1].replace(/[^0-9.].*$/, '');
                     } else {
                         const earlyLoader = line.match(/Loading Minecraft\s+(\S+)\s+with\s+(?:Fabric Loader|Forge|NeoForge)\s+(\S+)/i);
                         if (earlyLoader) {
                             instState.detectedVersion.mc = earlyLoader[1];
                             instState.detectedVersion.loader = earlyLoader[2];
+                        } else {
+                            // Paper/Purpur 26.x 及旧版启动横幅
+                            const earlyBootstrap = line.match(/Loading\s+(Paper|Purpur|Spigot)\s+([^\s]+)\s+.*?for Minecraft\s+(\d+(?:\.\d+)*)/i);
+                            if (earlyBootstrap) {
+                                const token = earlyBootstrap[2];
+                                const versionMatch = token.match(/^(\d+(?:\.\d+)*)-(\d+)/);
+                                instState.detectedVersion.mc = earlyBootstrap[3] || versionMatch?.[1] || instState.detectedVersion.mc;
+                                instState.detectedVersion.loader = versionMatch?.[2] || token;
+                            } else {
+                                const earlyPaper = line.match(/This server is running (Paper|Purpur) version (\S+?)(?:\s|$|\().*?(?:\(MC:\s*(\d+(?:\.\d+)*)\))?/i);
+                                if (earlyPaper) {
+                                    const token = earlyPaper[2];
+                                    const versionMatch = token.match(/^(\d+(?:\.\d+)*)-(\d+)/);
+                                    if (versionMatch) {
+                                        instState.detectedVersion.mc = earlyPaper[3] || versionMatch[1];
+                                        instState.detectedVersion.loader = versionMatch[2];
+                                    } else if (earlyPaper[3]) {
+                                        instState.detectedVersion.mc = earlyPaper[3];
+                                        instState.detectedVersion.loader = token.replace(/^git-[A-Za-z]+-/, '');
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -7182,6 +7487,10 @@ threaded_server_support=false
                 if (instState.status === 'starting' && /(?:Done \([0-9.]+s\)!|Done in [0-9.]+|Done! For help|Timings Reset)/i.test(line)) {
                     instState.status = 'running';
                     io.emit(`status:${instanceId}`, { isRunning: true, status: 'running' });
+                    // 插件与卷轴的生命周期 serverStart 统一在服务端真正就绪 (Done) 后触发
+                    if (pluginLoader && pluginLoader.emitLifecycleEvent) {
+                        pluginLoader.emitLifecycleEvent('serverStart', { instanceId });
+                    }
                     // 指令反馈是否静默交由卷轴引擎按实例策略决定（默认智能模式：无卷轴时不影响服务器）
                     if (scrollEngine) {
                         scrollEngine.handleServerStart(instanceId);
@@ -7216,8 +7525,22 @@ threaded_server_support=false
                         for (const name of names) {
                             instState.onlinePlayers.add(name);
                         }
+                        for (const name of Array.from(instState.playerConnections.keys())) {
+                            if (!instState.onlinePlayers.has(name)) instState.playerConnections.delete(name);
+                        }
                         io.emit(`players_update:${instanceId}`, Array.from(instState.onlinePlayers));
                         continue;
+                    }
+
+                    // 1.5 记录玩家登录连接地址/端口（用于准确查询 TCP RTT 延迟）
+                    const connMatch = rawLine.match(/([A-Za-z0-9_]{1,16})\[\/(?:\[([^\]]+)\]|([^\s:\]]+)):(\d+)\]\s+logged in/i);
+                    if (connMatch) {
+                        const connName = connMatch[1];
+                        const connIp = connMatch[2] || connMatch[3];
+                        const connPort = connMatch[4];
+                        if (connName && connIp && connPort) {
+                            instState.playerConnections.set(connName, { ip: connIp, port: connPort });
+                        }
                     }
 
                     // 2. 玩家加入游戏（支持英文、中文、Not Secure、带前缀/特殊符号用户名）
@@ -7232,7 +7555,7 @@ threaded_server_support=false
                                 pluginLoader.emitLifecycleEvent('playerJoin', { instanceId, player: playerName, onlinePlayers: Array.from(instState.onlinePlayers) });
                             }
                             if (scrollEngine) {
-                                scrollEngine.handlePlayerJoin(instanceId, playerName);
+                                scrollEngine.handlePlayerJoin(instanceId, playerName, rawClean);
                             }
                         }
                         continue;
@@ -7244,21 +7567,23 @@ threaded_server_support=false
                         const playerName = sanitizePlayerName(leave[1]);
                         if (playerName) {
                             instState.onlinePlayers.delete(playerName);
+                            instState.playerConnections.delete(playerName);
+                            instState.lastKnownPings.delete(playerName);
                             io.emit(`players_update:${instanceId}`, Array.from(instState.onlinePlayers));
                             triggerWebhook('player_change', { instanceId, type: 'leave', player: playerName, onlinePlayers: Array.from(instState.onlinePlayers) });
                             if (pluginLoader && pluginLoader.emitLifecycleEvent) {
                                 pluginLoader.emitLifecycleEvent('playerQuit', { instanceId, player: playerName, onlinePlayers: Array.from(instState.onlinePlayers) });
                             }
                             if (scrollEngine) {
-                                scrollEngine.handlePlayerQuit(instanceId, playerName);
+                                scrollEngine.handlePlayerQuit(instanceId, playerName, rawClean);
                             }
                         }
                         continue;
                     }
                 }
 
-                // Auto-detect Version
-                if (instState.detectedVersion.mc === 'Unknown') {
+                // Auto-detect Version（版本或加载器版本缺失时均继续识别，兼容旧版 Paper 日志顺序）
+                if (instState.detectedVersion.mc === 'Unknown' || instState.detectedVersion.loader === 'Unknown') {
                     const vanillaMatch = line.match(/Starting minecraft server version (\S+)/);
                     if (vanillaMatch) instState.detectedVersion.mc = vanillaMatch[1];
                     const fabricMatch = line.match(/Loading Minecraft (\S+) with Fabric Loader (\S+)/);
@@ -7284,10 +7609,25 @@ threaded_server_support=false
                     if (neoforgeAltMatch && instState.detectedVersion.mc !== 'Unknown') {
                         instState.detectedVersion.loader = neoforgeAltMatch[1];
                     }
-                    const paperPurpurMatch = line.match(/This server is running (Paper|Purpur) version (git-[A-Za-z]+-(\S+)) \(MC:\s*([0-9.]+)\)/i);
+                    const paperPurpurMatch = line.match(/This server is running (Paper|Purpur) version ([^\s(]+)(?:\s*\(MC:\s*([0-9.]+)\))?/i);
                     if (paperPurpurMatch) {
-                        instState.detectedVersion.mc = paperPurpurMatch[4];
-                        instState.detectedVersion.loader = paperPurpurMatch[3] || paperPurpurMatch[2];
+                        const token = paperPurpurMatch[2];
+                        const modernToken = token.match(/^(\d+(?:\.\d+)*)-(\d+)/);
+                        if (modernToken) {
+                            instState.detectedVersion.mc = paperPurpurMatch[3] || modernToken[1];
+                            instState.detectedVersion.loader = modernToken[2];
+                        } else {
+                            if (paperPurpurMatch[3]) instState.detectedVersion.mc = paperPurpurMatch[3];
+                            instState.detectedVersion.loader = token.replace(/^git-[A-Za-z]+-/, '') || token;
+                        }
+                    } else {
+                        const paperBootstrapMatch = line.match(/Loading\s+(Paper|Purpur|Spigot)\s+([^\s]+)\s+.*?for Minecraft\s+(\d+(?:\.\d+)*)/i);
+                        if (paperBootstrapMatch) {
+                            const token = paperBootstrapMatch[2];
+                            const modernToken = token.match(/^(\d+(?:\.\d+)*)-(\d+)/);
+                            instState.detectedVersion.mc = paperBootstrapMatch[3] || modernToken?.[1] || instState.detectedVersion.mc;
+                            instState.detectedVersion.loader = modernToken?.[2] || token;
+                        }
                     }
                 }
             });
@@ -7330,7 +7670,7 @@ threaded_server_support=false
                                        /has been compiled by a more recent version/i.test(logsToAnalyze) || 
                                        /Java class version/i.test(logsToAnalyze) || 
                                        /Unsupported Java/i.test(logsToAnalyze))) {
-                        appendLog(instanceId, `[诊断] 🔴 Java 版本不兼容！当前配置的 Java 路径版本不支持该版本的 Minecraft。请前往“Java 管理”安装或切换到更合适的 Java 版本 (例如：MC 1.20+ 建议使用 Java 17+)。\n`);
+                        appendLog(instanceId, `[诊断] 🔴 Java 版本不兼容！当前配置的 Java 路径版本不支持该版本的 Minecraft。请前往“Java 管理”安装或切换到更合适的 Java 版本 (例如：MC 1.20+ 建议使用 Java 17+，MC 26.x 需要 Java 25+)。\n`);
                         diagnosed = true;
                     }
 
@@ -7405,6 +7745,8 @@ threaded_server_support=false
                 instState.status = 'stopped';
                 io.emit(`status:${instanceId}`, { isRunning: false, status: 'stopped' });
                 instState.onlinePlayers.clear();
+                instState.playerConnections.clear();
+                instState.lastKnownPings.clear();
                 io.emit(`players_update:${instanceId}`, []);
                 instState.process = null;
                 instState.stopping = false;
@@ -7413,9 +7755,6 @@ threaded_server_support=false
             instState.status = 'starting';
             io.emit(`status:${instanceId}`, { isRunning: true, status: 'starting' });
             triggerWebhook('server_state_change', { instanceId, isRunning: true, state: 'start' });
-            if (pluginLoader && pluginLoader.emitLifecycleEvent) {
-                pluginLoader.emitLifecycleEvent('serverStart', { instanceId });
-            }
             res.json({ success: true });
         } catch (e) {
             instState.status = 'stopped';
@@ -7559,27 +7898,35 @@ threaded_server_support=false
     fs.ensureDirSync(CHUNK_TEMP_DIR);
 
     app.post('/api/files/chunk/init', requirePermission('instance.files'), withInstance, async (req, res) => {
-        const { instDir } = req;
-        const { fileName, fileSize, totalChunks, targetPath } = req.body;
-        const destDir = targetPath ? path.join(instDir, targetPath) : instDir;
-        if (!isPathInside(destDir, instDir)) return res.status(403).json({ error: 'Access Denied' });
+        try {
+            const { instDir } = req;
+            const { fileName, fileSize, totalChunks, targetPath } = req.body || {};
+            if (!fileName || !Number.isFinite(Number(totalChunks)) || Number(totalChunks) <= 0) {
+                return res.status(400).json({ error: 'Missing or invalid upload parameters' });
+            }
+            const destDir = targetPath ? path.join(instDir, targetPath) : instDir;
+            if (!isPathInside(destDir, instDir)) return res.status(403).json({ error: 'Access Denied' });
 
-        const uploadId = crypto.randomBytes(16).toString('hex');
-        const chunkDir = path.join(CHUNK_TEMP_DIR, uploadId);
-        await fs.ensureDir(chunkDir);
-        await fs.writeJson(path.join(chunkDir, '.meta'), {
-            fileName: fixFileName(fileName),
-            fileSize,
-            totalChunks,
-            destDir,
-            createdAt: Date.now()
-        });
-        res.json({ uploadId });
+            const uploadId = crypto.randomBytes(16).toString('hex');
+            const chunkDir = path.join(CHUNK_TEMP_DIR, uploadId);
+            await fs.ensureDir(chunkDir);
+            await fs.writeJson(path.join(chunkDir, '.meta'), {
+                fileName: fixFileName(fileName),
+                fileSize,
+                totalChunks,
+                destDir,
+                createdAt: Date.now()
+            });
+            res.json({ uploadId });
+        } catch (e) {
+            res.status(500).json({ error: e.message });
+        }
     });
 
     app.post('/api/files/chunk/upload', requirePermission('instance.files'), withInstance, upload.single('chunk'), async (req, res) => {
         const { uploadId, chunkIndex } = req.body;
         if (!uploadId || chunkIndex === undefined) return res.status(400).json({ error: 'Missing params' });
+        if (!req.file) return res.status(400).json({ error: 'Missing chunk file' });
 
         const chunkDir = path.join(CHUNK_TEMP_DIR, uploadId);
         const metaPath = path.join(chunkDir, '.meta');
@@ -7825,12 +8172,19 @@ threaded_server_support=false
     });
 
     app.get('/api/files/download', requirePermission('instance.files'), withInstance, async (req, res) => {
-        const { instDir } = req;
-        const subPath = req.query?.path;
-        if (!subPath || typeof subPath !== 'string') return res.status(400).send('Path is required');
-        const filePath = path.join(instDir, subPath);
-        if (!isPathInside(filePath, instDir)) return res.status(403).send('Denied');
-        if (fs.existsSync(filePath)) res.download(filePath); else res.status(404).send('Not Found');
+        try {
+            const { instDir } = req;
+            const subPath = req.query?.path;
+            if (!subPath || typeof subPath !== 'string') return res.status(400).send('Path is required');
+            const filePath = path.join(instDir, subPath);
+            if (!isPathInside(filePath, instDir)) return res.status(403).send('Denied');
+            if (!fs.existsSync(filePath)) return res.status(404).send('Not Found');
+            res.download(filePath, (err) => {
+                if (err && !res.headersSent) res.status(500).send('Download failed');
+            });
+        } catch (e) {
+            if (!res.headersSent) res.status(500).send('Download failed');
+        }
     });
     app.get('/api/files/content', requirePermission('instance.files'), withInstance, async (req, res) => {
         const { instDir } = req;
@@ -7943,6 +8297,10 @@ threaded_server_support=false
         'enable-query': { type: 'boolean' },
         'query.port': { type: 'number' },
         'enable-status': { type: 'boolean' },
+        'enable-legacy-status': { type: 'boolean' },
+        'allowed-connection-ids': { type: 'text' },
+        'status-contact-details': { type: 'text' },
+        'key-rotation-period-seconds': { type: 'number' },
         'enforce-secure-profile': { type: 'boolean' },
         'enforce-whitelist': { type: 'boolean' },
         'entity-broadcast-range-percentage': { type: 'number' },
@@ -7984,20 +8342,23 @@ threaded_server_support=false
         'management-server-tls-keystore': { type: 'text' },
         'management-server-tls-keystore-password': { type: 'text' },
         'status-heartbeat-interval': { type: 'number' },
+        'chat-spam-threshold-seconds': { type: 'number' },
+        'command-spam-threshold-seconds': { type: 'number' },
+        'debug': { type: 'boolean' },
         'enable-command-block': { type: 'boolean' }
     };
 
     const SERVER_PROPS_GROUPS = [
-        { titleKey: 'properties.groups.general', keys: ['motd', 'server-port', 'max-players', 'online-mode', 'white-list', 'server-ip', 'enable-status', 'hide-online-players', 'log-ips'] },
+        { titleKey: 'properties.groups.general', keys: ['motd', 'server-port', 'max-players', 'online-mode', 'white-list', 'server-ip', 'enable-status', 'enable-legacy-status', 'status-contact-details', 'hide-online-players', 'log-ips'] },
         { titleKey: 'properties.groups.gameplay', keys: ['gamemode', 'force-gamemode', 'difficulty', 'hardcore', 'pvp', 'allow-flight', 'enforce-secure-profile', 'enforce-whitelist'] },
         { titleKey: 'properties.groups.world', keys: ['level-seed', 'level-type', 'level-name', 'generate-structures', 'generator-settings', 'allow-nether', 'initial-enabled-packs', 'initial-disabled-packs'] },
         { titleKey: 'properties.groups.spawning', keys: ['spawn-monsters', 'spawn-animals', 'spawn-npcs', 'spawn-protection', 'entity-broadcast-range-percentage'] },
         { titleKey: 'properties.groups.network', keys: ['view-distance', 'simulation-distance', 'max-tick-time', 'rate-limit', 'network-compression-threshold', 'max-world-size', 'sync-chunk-writes', 'use-native-transport', 'max-chained-neighbor-updates', 'pause-when-empty-seconds'] },
-        { titleKey: 'properties.groups.security', keys: ['enable-rcon', 'rcon.password', 'rcon.port', 'enable-query', 'query.port', 'prevent-proxy-connections', 'enable-jmx-monitoring', 'broadcast-console-to-ops', 'broadcast-rcon-to-ops'] },
+        { titleKey: 'properties.groups.security', keys: ['enable-rcon', 'rcon.password', 'rcon.port', 'enable-query', 'query.port', 'prevent-proxy-connections', 'allowed-connection-ids', 'enable-jmx-monitoring', 'broadcast-console-to-ops', 'broadcast-rcon-to-ops'] },
         { titleKey: 'properties.groups.resource_pack', keys: ['require-resource-pack', 'resource-pack', 'resource-pack-sha1', 'resource-pack-prompt', 'resource-pack-id'] },
         { titleKey: 'properties.groups.permissions', keys: ['function-permission-level', 'op-permission-level', 'player-idle-timeout'] },
-        { titleKey: 'properties.groups.management', keys: ['management-server-enabled', 'management-server-host', 'management-server-port', 'management-server-secret', 'management-server-allowed-origins', 'management-server-tls-enabled', 'management-server-tls-keystore', 'management-server-tls-keystore-password', 'status-heartbeat-interval'] },
-        { titleKey: 'properties.groups.other', keys: ['accepts-transfers', 'enable-code-of-conduct', 'bug-report-link', 'text-filtering-config', 'text-filtering-version', 'region-file-compression', 'enable-command-block'] }
+        { titleKey: 'properties.groups.management', keys: ['management-server-enabled', 'management-server-host', 'management-server-port', 'management-server-secret', 'management-server-allowed-origins', 'management-server-tls-enabled', 'management-server-tls-keystore', 'management-server-tls-keystore-password', 'status-heartbeat-interval', 'key-rotation-period-seconds'] },
+        { titleKey: 'properties.groups.other', keys: ['accepts-transfers', 'enable-code-of-conduct', 'bug-report-link', 'text-filtering-config', 'text-filtering-version', 'region-file-compression', 'chat-spam-threshold-seconds', 'command-spam-threshold-seconds', 'debug', 'enable-command-block'] }
     ];
 
     app.get('/api/server/properties', requirePermission('instance.properties'), withInstance, async (req, res) => {

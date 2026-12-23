@@ -7,7 +7,7 @@ import { createI18n } from '../i18n.js';
 export default {
     name: 'ScrollManager',
     template: `
-    <div class="animate-fade">
+    <div class="animate-fade scroll-manager-view">
         <!-- 页面顶部 Header -->
         <div class="page-header d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
             <div class="d-flex align-items-center">
@@ -64,7 +64,7 @@ export default {
                                     </div>
 
                                     <p class="text-muted small mb-3" style="line-height: 1.5; height: 3em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;">
-                                        {{ localize(scroll.description) || '暂无描述' }}
+                                        {{ localize(scroll.description) || $t('scrolls.no_desc') }}
                                     </p>
 
                                     <!-- 分类标签 -->
@@ -93,7 +93,7 @@ export default {
                                                 </span>
                                             </div>
                                             <div class="small text-muted font-monospace" style="font-size: 0.65rem;">
-                                                本地卷轴 / Local
+                                                {{ $t('scrolls.local_scroll') }}
                                             </div>
                                         </div>
 
@@ -178,7 +178,7 @@ export default {
                                                         {{ analysisResult.isUpdate ? $t('scrolls.update_badge') : $t('scrolls.new_badge') }}
                                                     </span>
                                                 </div>
-                                                <p class="text-muted small mb-2" style="line-height: 1.5;">{{ localize(analysisResult.manifest?.description) || '暂无描述' }}</p>
+                                                <p class="text-muted small mb-2" style="line-height: 1.5;">{{ localize(analysisResult.manifest?.description) || $t('scrolls.no_desc') }}</p>
                                                 <div class="d-flex flex-wrap gap-3 small text-muted">
                                                     <span><i class="fa-solid fa-code-branch me-1"></i>{{ formatVersion(analysisResult.manifest?.version) }}</span>
                                                     <span><i class="fa-solid fa-user me-1"></i>{{ analysisResult.manifest?.author || '4YStudio' }}</span>
@@ -499,11 +499,34 @@ export default {
                 </div>
             </Transition>
         </Teleport>
+
+        <!-- 移动端悬浮球工具栏 -->
+        <div v-if="mobileToolbarOpen" class="mobile-fab-backdrop d-md-none" @click="mobileToolbarOpen = false"></div>
+        <div class="mobile-action-panel d-md-none" :class="{ open: mobileToolbarOpen }">
+            <div class="mobile-action-grid">
+                <button type="button" class="mobile-action-item" @click="openInstallModal(); mobileToolbarOpen = false">
+                    <i class="fa-solid fa-plus-circle text-primary"></i>{{ $t('scrolls.install') }}
+                </button>
+                <button type="button" class="mobile-action-item" @click="openSysSettings(); mobileToolbarOpen = false">
+                    <i class="fa-solid fa-gear text-secondary"></i>{{ $t('scrolls.sys_settings') }}
+                </button>
+                <a href="https://4ystudio.github.io/4YPanel/scrolls-market.html" target="_blank" class="mobile-action-item" @click="mobileToolbarOpen = false">
+                    <i class="fa-solid fa-store text-info"></i>{{ $t('scrolls.market_button') }}
+                </a>
+                <a href="https://4ystudio.github.io/4YPanel/scrolls-guide/" target="_blank" class="mobile-action-item" @click="mobileToolbarOpen = false">
+                    <i class="fa-solid fa-book text-primary"></i>{{ $t('scrolls.guide_button') }}
+                </a>
+            </div>
+        </div>
+        <button type="button" class="mobile-action-fab d-md-none" :class="{ active: mobileToolbarOpen }" @click="mobileToolbarOpen = !mobileToolbarOpen" :aria-label="$t('common.actions')">
+            <i class="fa-solid fa-scroll"></i>
+        </button>
     </div>
     `,
     setup() {
         const t = createI18n(store);
         const loading = ref(false);
+        const mobileToolbarOpen = ref(false);
         const scrolls = ref([]);
         const toggling = ref(null);
 
@@ -871,6 +894,7 @@ export default {
         return {
             loading,
             scrolls,
+            mobileToolbarOpen,
             toggling,
             localize,
             formatVersion,

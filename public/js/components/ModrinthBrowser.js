@@ -154,10 +154,10 @@ export default {
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <label class="fw-bold small text-uppercase text-muted m-0 d-flex align-items-center">
                             <i class="fa-solid fa-microchip me-2 text-primary"></i>
-                            {{ currentTab === 'plugin' ? '服务端平台 (Platform)' : $t('mods.loader') }}
+                            {{ currentTab === 'plugin' ? $t('resources.platform_label') : $t('mods.loader') }}
                         </label>
                         <button v-if="filters.loaders.length > 0" class="btn btn-link btn-xs text-muted p-0 text-decoration-none" @click="filters.loaders = []; searchModrinth(true)">
-                            清空
+                            {{ $t('resources.clear_short') }}
                         </button>
                     </div>
                     <div class="p-2 border rounded-3 bg-body-tertiary d-flex flex-wrap gap-2">
@@ -178,14 +178,14 @@ export default {
                         <label class="fw-bold small text-uppercase text-muted m-0 d-flex align-items-center">
                             <i class="fa-solid fa-code-branch me-2 text-primary"></i>{{ $t('mods.game_version') }}
                         </label>
-                        <span v-if="currentInstanceMc" class="badge bg-secondary-subtle text-secondary border small">当前: {{ currentInstanceMc }}</span>
+                        <span v-if="currentInstanceMc" class="badge bg-secondary-subtle text-secondary border small">{{ $t('resources.current_instance', { version: currentInstanceMc }) }}</span>
                     </div>
                     <div class="filter-list custom-scrollbar overflow-auto border rounded-3 p-2 bg-body-tertiary" style="max-height: 160px;">
                         <div class="form-check small mb-1" v-for="v in ALL_VERSIONS" :key="v">
                             <input class="form-check-input" type="checkbox" :value="v" v-model="filters.versions" :id="'v-'+v" @change="searchModrinth(true)">
                             <label class="form-check-label fw-medium d-flex justify-content-between" :for="'v-'+v">
                                 <span>{{ v }}</span>
-                                <span v-if="v === currentInstanceMc" class="badge bg-primary-subtle text-primary border rounded-pill" style="font-size: 0.65rem;">推荐</span>
+                                <span v-if="v === currentInstanceMc" class="badge bg-primary-subtle text-primary border rounded-pill" style="font-size: 0.65rem;">{{ $t('resources.recommended') }}</span>
                             </label>
                         </div>
                     </div>
@@ -323,7 +323,7 @@ export default {
                                                     :disabled="translatingModIds.has(res.project_id)">
                                                 <i v-if="!translatingModIds.has(res.project_id)" class="fa-solid fa-language me-1"></i>
                                                 <span v-else class="spinner-border spinner-border-sm me-1"></span>
-                                                {{ translations[res.project_id] ? '原文' : '翻译' }}
+                                                {{ translations[res.project_id] ? $t('resources.original_text') : $t('resources.translate_short') }}
                                             </button>
                                             <!-- Details / Install Button -->
                                             <button class="btn btn-xs btn-primary rounded-pill px-3 fw-bold shadow-sm"
@@ -369,7 +369,7 @@ export default {
                             <i class="fa-solid fa-sliders text-primary"></i>
                             <span>{{ $t('resources.filter_drawer_title') || '高级筛选' }}</span>
                             <span v-if="activeFilterCount > 0" class="badge rounded-pill bg-primary-subtle text-primary border small ms-1">
-                                已选 {{ activeFilterCount }} 项
+                                {{ $t('resources.selected_count', { count: activeFilterCount }) }}
                             </span>
                         </h6>
                         <button type="button" class="btn-close" @click="showMobileFilters = false"></button>
@@ -390,8 +390,8 @@ export default {
                         <!-- Platform / Loader Filter (Plugins / Mods) -->
                         <div class="mb-3" v-if="activePlatformOptions.length > 0">
                             <label class="fw-bold small text-muted mb-2 d-flex justify-content-between align-items-center">
-                                <span><i class="fa-solid fa-microchip me-1 text-primary"></i>{{ currentTab === 'plugin' ? '服务端平台 (Platform)' : $t('mods.loader') }}</span>
-                                <button v-if="filters.loaders.length > 0" class="btn btn-link btn-xs text-muted p-0 text-decoration-none" @click="filters.loaders = []">清空</button>
+                                <span><i class="fa-solid fa-microchip me-1 text-primary"></i>{{ currentTab === 'plugin' ? $t('resources.platform_label') : $t('mods.loader') }}</span>
+                                <button v-if="filters.loaders.length > 0" class="btn btn-link btn-xs text-muted p-0 text-decoration-none" @click="filters.loaders = []">{{ $t('resources.clear_short') }}</button>
                             </label>
                             <div class="d-flex flex-wrap gap-2">
                                 <div v-for="l in activePlatformOptions" :key="l.id">
@@ -409,7 +409,7 @@ export default {
                         <div class="mb-3">
                             <label class="fw-bold small text-muted mb-2 d-flex justify-content-between align-items-center">
                                 <span><i class="fa-solid fa-code-branch me-1 text-primary"></i>{{ $t('mods.game_version') }}</span>
-                                <span v-if="currentInstanceMc" class="badge bg-secondary-subtle text-secondary border small">当前: {{ currentInstanceMc }}</span>
+                                <span v-if="currentInstanceMc" class="badge bg-secondary-subtle text-secondary border small">{{ $t('resources.current_instance', { version: currentInstanceMc }) }}</span>
                             </label>
                             <div class="d-flex flex-wrap gap-2 overflow-auto p-2 border rounded-3" style="max-height: 140px; background: rgba(var(--c-primary-rgb), 0.03);">
                                 <div v-for="v in ALL_VERSIONS" :key="v">
@@ -510,7 +510,7 @@ export default {
                                             </span>
                                         </div>
                                         <div class="small text-muted mt-0-5 text-truncate" style="font-size: 0.78rem;">
-                                            <span>作者: <strong class="text-body">{{ selectedMod.project.author || selectedMod.project.team || 'Modrinth Author' }}</strong></span>
+                                            <span>{{ $t('resources.author') }}: <strong class="text-body">{{ selectedMod.project.author || selectedMod.project.team || 'Modrinth Author' }}</strong></span>
                                             <span class="mx-2">•</span>
                                             <a :href="'https://modrinth.com/' + (selectedMod.project.project_type || 'mod') + '/' + selectedMod.project.slug"
                                                target="_blank" class="text-primary text-decoration-none fw-medium">
@@ -546,15 +546,15 @@ export default {
                                     <!-- Summary Quote -->
                                     <div class="p-3 rounded-4 bg-body-tertiary border mb-3 mb-md-4">
                                         <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-1">
-                                            <span class="fw-bold small text-muted text-uppercase">简要描述</span>
+                                            <span class="fw-bold small text-muted text-uppercase">{{ $t('resources.summary') }}</span>
                                             <div class="d-flex gap-2">
                                                 <span v-if="selectedMod.project.server_side" class="badge rounded-pill px-2 py-0-5 small border"
                                                       :class="selectedMod.project.server_side === 'required' ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary'">
-                                                    服务端: {{ selectedMod.project.server_side }}
+                                                    {{ $t('resources.server_side') }}: {{ selectedMod.project.server_side }}
                                                 </span>
                                                 <span v-if="selectedMod.project.client_side" class="badge rounded-pill px-2 py-0-5 small border"
                                                       :class="selectedMod.project.client_side === 'required' ? 'bg-info-subtle text-info' : 'bg-secondary-subtle text-secondary'">
-                                                    客户端: {{ selectedMod.project.client_side }}
+                                                    {{ $t('resources.client_side') }}: {{ selectedMod.project.client_side }}
                                                 </span>
                                             </div>
                                         </div>
@@ -565,13 +565,13 @@ export default {
                                     <div>
                                         <div class="d-flex justify-content-between align-items-center mb-2">
                                             <label class="fw-bold text-uppercase text-muted small m-0 d-flex align-items-center">
-                                                <i class="fa-solid fa-file-lines me-2 text-primary"></i>详细说明文档
+                                                <i class="fa-solid fa-file-lines me-2 text-primary"></i>{{ $t('resources.detailed_docs') }}
                                             </label>
                                             <button v-if="selectedMod.project.body" class="btn btn-xs btn-outline-primary rounded-pill px-3 fw-bold"
                                                     @click="translateBody" :disabled="translatingBody">
                                                 <span v-if="translatingBody" class="spinner-border spinner-border-sm me-1"></span>
                                                 <i v-else class="fa-solid fa-language me-1"></i>
-                                                {{ translatingBody ? $t('mods.translating') : (bodyTranslations[selectedMod.project.id] ? '显示英文原文' : 'AI 中文翻译') }}
+                                                {{ translatingBody ? $t('mods.translating') : (bodyTranslations[selectedMod.project.id] ? $t('resources.show_english') : $t('resources.ai_translate_zh')) }}
                                             </button>
                                         </div>
 
@@ -588,15 +588,15 @@ export default {
                                     <div class="mb-3">
                                         <h6 class="fw-bold text-body mb-2 d-flex align-items-center justify-content-between">
                                             <span><i class="fa-solid fa-download me-2 text-primary"></i>{{ $t('resources.compatible_versions') }}</span>
-                                            <span class="badge bg-primary-subtle text-primary border rounded-pill small">{{ filteredVersions.length }} 个可用</span>
+                                            <span class="badge bg-primary-subtle text-primary border rounded-pill small">{{ $t('resources.available_count', { count: filteredVersions.length }) }}</span>
                                         </h6>
                                         <!-- Version Filter Controls -->
                                         <div class="d-flex gap-2 flex-wrap mb-2">
                                             <div class="flex-grow-1" style="min-width: 120px;">
-                                                <CustomSelect v-model="filterGameVersion" :options="availableGameVersions" size="sm" width="100%" placeholder="游戏版本" />
+                                                <CustomSelect v-model="filterGameVersion" :options="availableGameVersions" size="sm" width="100%" :placeholder="$t('resources.version_placeholder')" />
                                             </div>
                                             <div class="flex-grow-1" style="min-width: 120px;" v-if="availableLoaders.length > 0">
-                                                <CustomSelect v-model="filterLoader" :options="availableLoaders" size="sm" width="100%" placeholder="核心/架构" />
+                                                <CustomSelect v-model="filterLoader" :options="availableLoaders" size="sm" width="100%" :placeholder="$t('resources.loader_placeholder')" />
                                             </div>
                                         </div>
                                     </div>
@@ -605,7 +605,7 @@ export default {
                                     <div v-if="filteredVersions.length === 0" class="text-center py-5 my-auto text-muted">
                                         <i class="fa-solid fa-triangle-exclamation fa-2x mb-2 text-warning opacity-75"></i>
                                         <p class="small fw-bold mb-1">{{ $t('resources.no_versions') }}</p>
-                                        <p class="small opacity-75">可尝试更改上方游戏版本或架构筛选条件</p>
+                                        <p class="small opacity-75">{{ $t('resources.no_versions_hint') }}</p>
                                     </div>
 
                                     <div v-else class="d-flex flex-column gap-2 gap-md-3 flex-grow-1">
@@ -624,7 +624,7 @@ export default {
 
                                                 <div class="d-flex flex-wrap gap-1 mb-2">
                                                     <span v-if="isCompatibleWithCurrentInstance(v)" class="badge bg-success text-white rounded-pill small">
-                                                        <i class="fa-solid fa-check me-1"></i>当前服推荐
+                                                        <i class="fa-solid fa-check me-1"></i>{{ $t('resources.current_server_recommended') }}
                                                     </span>
                                                     <span v-for="g in v.game_versions.slice(0, 3)" :key="g" class="badge bg-secondary-subtle text-secondary border small">
                                                         {{ g }}
@@ -694,7 +694,7 @@ export default {
                                 <div v-if="skippedDependencyList.length > 0" class="alert alert-success-subtle border border-success-subtle py-2 px-3 rounded-3 small mb-3 d-flex align-items-center gap-2">
                                     <i class="fa-solid fa-circle-check text-success flex-shrink-0"></i>
                                     <span class="text-success-emphasis">
-                                        已自动检测并跳过当前实例已安装的 <strong>{{ skippedDependencyList.length }}</strong> 个前置依赖
+                                        {{ $t('resources.skipped_installed', { count: skippedDependencyList.length }) }}
                                         <span class="opacity-75">({{ skippedDependencyList.map(s => s.title).join('、') }})</span>
                                     </span>
                                 </div>
@@ -743,7 +743,7 @@ export default {
                                                     <i class="fa-solid fa-check me-1"></i>{{ $t('resources.dep_installed_done') || '安装完成' }}
                                                 </span>
                                                 <span v-else-if="item.status === 'error'" class="badge bg-danger text-white rounded-pill px-3 py-1-5" :title="item.errorMsg">
-                                                    <i class="fa-solid fa-triangle-exclamation me-1"></i>失败
+                                                    <i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('resources.failed') }}
                                                 </span>
                                             </div>
                                         </div>
@@ -754,7 +754,7 @@ export default {
                             <!-- Footer -->
                             <div class="modal-footer border-top py-2 px-3 px-md-4 bg-body d-flex justify-content-between align-items-center flex-wrap gap-2">
                                 <span class="text-muted small">
-                                    共包含 <strong>{{ dependencyQueue.length - 1 }}</strong> 个必要前置及 1 个目标资源
+                                    {{ $t('resources.dep_summary', { count: dependencyQueue.length - 1 }) }}
                                 </span>
                                 <div class="d-flex gap-2">
                                     <button v-if="!batchInstallDone" type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 fw-bold"
@@ -765,7 +765,7 @@ export default {
                                             :disabled="isInstallingBatch" @click="executeDependencyBatchInstall">
                                         <span v-if="isInstallingBatch" class="spinner-border spinner-border-sm"></span>
                                         <i v-else class="fa-solid fa-cloud-arrow-down"></i>
-                                        <span>{{ isInstallingBatch ? '正在依序安装...' : ($t('resources.dep_install_all_btn') || '一键安装全部前置与目标') }}</span>
+                                        <span>{{ isInstallingBatch ? $t('resources.installing_sequential') : $t('resources.dep_install_all_btn') }}</span>
                                     </button>
                                     <button v-else type="button" class="btn btn-success btn-sm rounded-pill px-4 fw-bold shadow-sm"
                                             @click="showDependencyModal = false">
@@ -820,7 +820,7 @@ export default {
         const filterGameVersion = ref('');
         const filterLoader = ref('');
         const sortBy = ref('relevance');
-        const ALL_VERSIONS = ref(['1.21.4', '1.21.3', '1.21.1', '1.21', '1.20.6', '1.20.4', '1.20.1', '1.19.4', '1.19.2', '1.18.2', '1.16.5']);
+        const ALL_VERSIONS = ref(['26.4.1', '26.4', '26.3', '26.2', '26.1', '1.21.4', '1.21.3', '1.21.1', '1.21', '1.20.6', '1.20.4', '1.20.1', '1.19.4', '1.19.2', '1.18.2', '1.16.5']);
 
         const translations = reactive({});
         const translatingModIds = reactive(new Set());
@@ -841,9 +841,16 @@ export default {
             return currentInstance.value.version?.mc || store.stats.version?.mc || store.stats.mc?.version || '';
         });
 
+        // 动态把当前实例版本补进版本筛选列表，兼容 26.x 新版本或默认列表未收录的版本
+        watch(currentInstanceMc, (mc) => {
+            if (mc && !ALL_VERSIONS.value.includes(mc)) {
+                ALL_VERSIONS.value = [mc, ...ALL_VERSIONS.value];
+            }
+        }, { immediate: true });
+
         // 核心架构类别判定
         const isVanillaInstance = computed(() => activeCoreType.value === 'vanilla');
-        const isPluginInstance = computed(() => ['paper', 'purpur', 'spigot', 'bukkit', 'bungeecord', 'velocity'].includes(activeCoreType.value));
+        const isPluginInstance = computed(() => ['paper', 'purpur', 'spigot', 'bukkit', 'folia', 'bungeecord', 'velocity'].includes(activeCoreType.value));
         const isModInstance = computed(() => ['fabric', 'forge', 'neoforge', 'quilt'].includes(activeCoreType.value));
 
         // 当前选中的大分类 (plugin / mod / datapack / resourcepack)
@@ -892,7 +899,8 @@ export default {
             { id: 'spigot', name: 'Spigot' },
             { id: 'bukkit', name: 'Bukkit' },
             { id: 'bungeecord', name: 'BungeeCord' },
-            { id: 'velocity', name: 'Velocity' }
+            { id: 'velocity', name: 'Velocity' },
+            { id: 'folia', name: 'Folia' }
         ];
 
         const MOD_LOADERS = [
@@ -1481,10 +1489,13 @@ export default {
             try {
                 const res = await api.get(`${API_BASE}/versions`);
                 if (res.data && Array.isArray(res.data)) {
-                    ALL_VERSIONS.value = res.data
+                    const versions = res.data
                         .filter(v => v.version_type === 'release')
                         .map(v => v.version)
                         .slice(0, 45);
+                    const cur = currentInstanceMc.value;
+                    if (cur && !versions.includes(cur)) versions.unshift(cur);
+                    ALL_VERSIONS.value = versions;
                 }
             } catch (e) {
                 console.warn('[Resource Downloader] Fetching Minecraft version list failed, using defaults.', e.message);

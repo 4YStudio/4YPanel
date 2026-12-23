@@ -24,7 +24,7 @@ export default {
 
             <!-- 当前正在处理的文件名 -->
             <div v-if="store.task.fileName" class="mb-3">
-                <div style="font-size: 0.75rem; color: var(--c-text-secondary);">当前处理文件:</div>
+                <div style="font-size: 0.75rem; color: var(--c-text-secondary);">{{ $t('common.current_file') }}</div>
                 <div class="text-truncate fw-semibold small" style="font-size: 0.85rem; color: var(--c-text-primary);" :title="store.task.fileName">
                     {{ store.task.fileName }}
                 </div>
@@ -45,7 +45,7 @@ export default {
             <div v-if="store.task.canCancel" class="mt-4 border-top pt-3 d-flex justify-content-end" style="border-top: 1px solid var(--c-border) !important;">
                 <button class="btn btn-sm btn-outline-danger px-3 py-1.5 shadow-sm fw-bold d-flex align-items-center gap-2" @click="handleCancel" style="border-radius: 10px;">
                     <i class="fa-solid fa-ban"></i>
-                    <span>取消</span>
+                    <span>{{ $t('common.cancel') }}</span>
                 </button>
             </div>
         </div>

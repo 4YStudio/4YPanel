@@ -1405,7 +1405,7 @@ const COMMAND_SCHEMAS = {
         ],
         assemble: (p) => {
             if (p.action === 'list') return 'bossbar list';
-            if (p.action === 'add') return `bossbar add ${p.id || 'custom:bar'} {"text":"${p.name || ''}"}`;
+            if (p.action === 'add') return `bossbar add ${p.id || 'custom:bar'} ${JSON.stringify({ text: p.name || '' })}`;
             if (p.action === 'set_players') return `bossbar set ${p.id || 'custom:bar'} players ${p.target || '@a'}`;
             if (p.action === 'set_value') return `bossbar set ${p.id || 'custom:bar'} value ${p.value || 100}`;
             if (p.action === 'set_max') return `bossbar set ${p.id || 'custom:bar'} max ${p.value || 100}`;
@@ -1814,7 +1814,7 @@ const COMMAND_SCHEMAS = {
             },
             { key: 'text', labelcn: '公告内容', labelen: 'Message Text', type: 'text', default: '【系统公告】服务器即将进行维护', placeholder: '输入要发送的公告内容' }
         ],
-        assemble: (p) => `tellraw ${p.target || '@a'} [{"text":"${p.text || ''}","color":"${p.color || 'gold'}","bold":${p.bold === 'true'}}]`
+        assemble: (p) => `tellraw ${p.target || '@a'} ${JSON.stringify([{ text: p.text || '', color: p.color || 'gold', bold: p.bold === 'true' }])}`
     },
     schedule: {
         titlecn: '延时与定时任务调度 (Schedule)',
@@ -2456,8 +2456,8 @@ export default {
                                                 </div>
                                                 <div class="min-w-0 flex-grow-1">
                                                     <div class="text-muted text-truncate" style="font-size: 0.6875rem; line-height: 1.2;">{{ $t('dashboard.target') }}</div>
-                                                    <div class="fw-bold font-monospace text-body text-truncate" style="font-size: 0.82rem; line-height: 1.3;" :title="store.stats.version?.mc || 'Unknown'">
-                                                        {{ store.stats.version?.mc || 'Unknown' }}
+                                                    <div class="fw-bold font-monospace text-body text-truncate" style="font-size: 0.82rem; line-height: 1.3;" :title="store.stats.version?.mc || $t('common.unknown')">
+                                                        {{ store.stats.version?.mc || $t('common.unknown') }}
                                                     </div>
                                                 </div>
                                             </div>
@@ -2486,8 +2486,8 @@ export default {
                                                 </div>
                                                 <div class="min-w-0 flex-grow-1">
                                                     <div class="text-muted text-truncate" style="font-size: 0.6875rem; line-height: 1.2;">{{ $t('dashboard.java_version') }}</div>
-                                                    <div class="fw-bold font-monospace text-body text-truncate" style="font-size: 0.82rem; line-height: 1.3;" :title="store.stats.javaVersion || 'Checking...'">
-                                                        {{ store.stats.javaVersion || 'Checking...' }}
+                                                    <div class="fw-bold font-monospace text-body text-truncate" style="font-size: 0.82rem; line-height: 1.3;" :title="store.stats.javaVersion || $t('common.checking')">
+                                                        {{ store.stats.javaVersion || $t('common.checking') }}
                                                     </div>
                                                 </div>
                                             </div>
@@ -2692,7 +2692,7 @@ export default {
             
             <div class="flex-shrink-0 position-relative" ref="cmdBarRef">
                 <div class="input-group cmd-input-group">
-                    <input ref="cmdInputRef" type="text" class="form-control" v-model="command" @keyup.enter="sendCommand" :placeholder="$t('dashboard.send_cmd_placeholder')">
+                    <input ref="cmdInputRef" type="text" class="form-control" v-model="command" @keydown="handleCommandKeydown" @keyup.enter="sendCommand" :placeholder="$t('dashboard.send_cmd_placeholder')" :title="store.lang === 'zh' ? '按 ↑ / ↓ 浏览历史命令' : 'Press ↑ / ↓ to browse command history'" autocomplete="off" spellcheck="false">
                     <button class="btn" :class="showCmdPanel ? 'btn-primary text-white' : 'btn-outline-secondary'" @click="toggleCmdPanel" :title="$t('dashboard.cmd_helper')">
                         <i class="fa-solid fa-terminal"></i>
                     </button>
@@ -2966,7 +2966,7 @@ export default {
                             <!-- select 类似玩家选择 -->
                             <div v-if="param.type === 'player_select'">
                                 <div class="input-group input-group-sm">
-                                    <input type="text" class="form-control" v-model="paramValues[param.key]" placeholder="e.g. Steve / @a / @s">
+                                    <input type="text" class="form-control" v-model="paramValues[param.key]" :placeholder="$t('dashboard.cmd_target_placeholder')">
                                     <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"></button>
                                     <ul class="dropdown-menu dropdown-menu-end" style="max-height: 200px; overflow-y: auto;">
                                         <li><a class="dropdown-item" href="#" @click.prevent="paramValues[param.key] = '@s'">@s ({{ store.lang === 'zh' ? '自己' : 'Myself' }})</a></li>
@@ -3034,6 +3034,10 @@ export default {
     `,
     setup() {
         const command = ref('');
+        const commandHistory = ref([]);
+        const COMMAND_HISTORY_LIMIT = 200;
+        let commandHistoryIndex = -1;
+        let commandHistoryDraft = '';
         const activeMobileCard = ref(0);
         const mobileCollapsed = ref(localStorage.getItem('mc_mobile_dashboard_collapsed') === 'true');
         const dashboardGridRef = ref(null);
@@ -3297,6 +3301,90 @@ export default {
 
         const cmdBarRef = ref(null);
         const cmdInputRef = ref(null);
+
+        // ==================== 控制台命令历史（类似 Linux Shell ↑/↓） ====================
+        const getCommandHistoryKey = () => `mc_panel_command_history_${store.currentInstanceId || 'default'}`;
+
+        const loadCommandHistory = () => {
+            commandHistoryIndex = -1;
+            commandHistoryDraft = '';
+            try {
+                const raw = localStorage.getItem(getCommandHistoryKey());
+                const parsed = raw ? JSON.parse(raw) : [];
+                commandHistory.value = Array.isArray(parsed)
+                    ? parsed.filter(item => typeof item === 'string' && item.trim()).slice(-COMMAND_HISTORY_LIMIT)
+                    : [];
+            } catch (_) {
+                commandHistory.value = [];
+            }
+        };
+
+        const saveCommandHistory = () => {
+            try {
+                localStorage.setItem(getCommandHistoryKey(), JSON.stringify(commandHistory.value));
+            } catch (_) {}
+        };
+
+        const addCommandHistory = (rawCommand) => {
+            const cmd = String(rawCommand ?? '').trim();
+            if (!cmd) return;
+            const list = commandHistory.value;
+            // 与上一条相同则不重复写入（类似 shell 连续重复命令去重）
+            if (list[list.length - 1] !== cmd) list.push(cmd);
+            if (list.length > COMMAND_HISTORY_LIMIT) list.splice(0, list.length - COMMAND_HISTORY_LIMIT);
+            saveCommandHistory();
+            commandHistoryIndex = -1;
+            commandHistoryDraft = '';
+        };
+
+        const moveCommandCursorToEnd = () => {
+            nextTick(() => {
+                const el = cmdInputRef.value;
+                if (!el) return;
+                try { el.focus(); } catch (_) {}
+                try {
+                    const len = el.value.length;
+                    el.setSelectionRange(len, len);
+                } catch (_) {}
+            });
+        };
+
+        const handleCommandKeydown = (e) => {
+            if (!e) return;
+            const key = e.key;
+            // 兼容 Ctrl+P / Ctrl+N（部分终端习惯）
+            const isCtrlP = (e.ctrlKey || e.metaKey) && !e.altKey && (key === 'p' || key === 'P');
+            const isCtrlN = (e.ctrlKey || e.metaKey) && !e.altKey && (key === 'n' || key === 'N');
+            if (key === 'ArrowUp' || isCtrlP) {
+                e.preventDefault();
+                if (!commandHistory.value.length) return;
+                if (commandHistoryIndex === -1) {
+                    commandHistoryDraft = command.value || '';
+                    commandHistoryIndex = commandHistory.value.length - 1;
+                } else if (commandHistoryIndex > 0) {
+                    commandHistoryIndex--;
+                } else {
+                    return;
+                }
+                command.value = commandHistory.value[commandHistoryIndex] ?? '';
+                moveCommandCursorToEnd();
+            } else if (key === 'ArrowDown' || isCtrlN) {
+                e.preventDefault();
+                if (commandHistoryIndex === -1) return;
+                if (commandHistoryIndex < commandHistory.value.length - 1) {
+                    commandHistoryIndex++;
+                    command.value = commandHistory.value[commandHistoryIndex] ?? '';
+                } else {
+                    commandHistoryIndex = -1;
+                    command.value = commandHistoryDraft || '';
+                }
+                moveCommandCursorToEnd();
+            }
+        };
+
+        // 切换实例时加载该实例独立的命令历史
+        watch(() => store.currentInstanceId, () => loadCommandHistory(), { immediate: true });
+
         const startupModal = ref(null);
         const saving = ref(false);
         const jars = ref([]);
@@ -3573,6 +3661,7 @@ export default {
             }
             if (assembledCommand.value) {
                 await api.post('/api/server/command', { command: assembledCommand.value });
+                addCommandHistory(assembledCommand.value);
                 showToast(t('dashboard.toast_sent'));
                 cmdParamModalInstance.value.hide();
             }
@@ -3586,6 +3675,7 @@ export default {
             }
             try {
                 await api.post('/api/server/command', { command: template });
+                addCommandHistory(template);
                 showToast(t('dashboard.toast_sent'));
                 showCmdPanel.value = false;
             } catch (e) {
@@ -3802,14 +3892,17 @@ export default {
         };
 
         const sendCommand = async () => {
-            if (command.value) {
-                await api.post('/api/server/command', { command: command.value });
-                command.value = '';
-            }
+            const cmd = String(command.value ?? '').trim();
+            if (!cmd) return;
+            await api.post('/api/server/command', { command: cmd });
+            addCommandHistory(cmd);
+            command.value = '';
+            commandHistoryIndex = -1;
+            commandHistoryDraft = '';
         };
 
         return {
-            store, command, serverAction, forceStop, sendCommand, formatLog,
+            store, command, serverAction, forceStop, sendCommand, handleCommandKeydown, formatLog,
             onSetupComplete, openStartupSettings, saveStartupSettings, saving, form, jars, fetchJars,
             showCmdPanel, cmdCategory, cmdSearch, cmdCategories, filteredCommands,
             useCommand, sendQuickCommand, hasSchema, toggleCmdPanel, getCmdTitle,

@@ -64,159 +64,241 @@ const UNGIVEABLE_IDS = new Set([
 ]);
 
 const ENCHANTMENTS = [
-    { id: 'minecraft:protection', namecn: '保护', nameen: 'Protection', maxLvl: 4 },
-    { id: 'minecraft:fire_protection', namecn: '火焰保护', nameen: 'Fire Protection', maxLvl: 4 },
-    { id: 'minecraft:feather_falling', namecn: '摔落保护', nameen: 'Feather Falling', maxLvl: 4 },
-    { id: 'minecraft:blast_protection', namecn: '爆炸保护', nameen: 'Blast Protection', maxLvl: 4 },
-    { id: 'minecraft:projectile_protection', namecn: '弹射物保护', nameen: 'Projectile Protection', maxLvl: 4 },
-    { id: 'minecraft:respiration', namecn: '水下呼吸', nameen: 'Respiration', maxLvl: 3 },
-    { id: 'minecraft:aqua_affinity', namecn: '水下速掘', nameen: 'Aqua Affinity', maxLvl: 1 },
-    { id: 'minecraft:thorns', namecn: '荆棘', nameen: 'Thorns', maxLvl: 3 },
-    { id: 'minecraft:depth_strider', namecn: '深海探索者', nameen: 'Depth Strider', maxLvl: 3 },
-    { id: 'minecraft:frost_walker', namecn: '冰霜行者', nameen: 'Frost Walker', maxLvl: 2 },
-    { id: 'minecraft:binding_curse', namecn: '绑定诅咒', nameen: 'Binding Curse', maxLvl: 1 },
-    { id: 'minecraft:sharpness', namecn: '锋利', nameen: 'Sharpness', maxLvl: 5 },
-    { id: 'minecraft:smite', namecn: '亡灵杀手', nameen: 'Smite', maxLvl: 5 },
-    { id: 'minecraft:bane_of_arthropods', namecn: '节肢杀手', nameen: 'Bane of Arthropods', maxLvl: 5 },
-    { id: 'minecraft:knockback', namecn: '击退', nameen: 'Knockback', maxLvl: 2 },
-    { id: 'minecraft:fire_aspect', namecn: '火焰附加', nameen: 'Fire Aspect', maxLvl: 2 },
-    { id: 'minecraft:looting', namecn: '抢夺', nameen: 'Looting', maxLvl: 3 },
-    { id: 'minecraft:sweeping', namecn: '横扫之刃', nameen: 'Sweeping Edge', maxLvl: 3 },
-    { id: 'minecraft:efficiency', namecn: '效率', nameen: 'Efficiency', maxLvl: 5 },
-    { id: 'minecraft:silk_touch', namecn: '精准采集', nameen: 'Silk Touch', maxLvl: 1 },
-    { id: 'minecraft:unbreaking', namecn: '耐久', nameen: 'Unbreaking', maxLvl: 3 },
-    { id: 'minecraft:fortune', namecn: '时运', nameen: 'Fortune', maxLvl: 3 },
-    { id: 'minecraft:power', namecn: '力量', nameen: 'Power', maxLvl: 5 },
-    { id: 'minecraft:punch', namecn: '冲击', nameen: 'Punch', maxLvl: 2 },
-    { id: 'minecraft:flame', namecn: '火矢', nameen: 'Flame', maxLvl: 1 },
-    { id: 'minecraft:infinity', namecn: '无限', nameen: 'Infinity', maxLvl: 1 },
-    { id: 'minecraft:luck_of_the_sea', namecn: '海之眷顾', nameen: 'Luck of the Sea', maxLvl: 3 },
-    { id: 'minecraft:lure', namecn: '饵钓', nameen: 'Lure', maxLvl: 3 },
-    { id: 'minecraft:mending', namecn: '经验修补', nameen: 'Mending', maxLvl: 1 },
-    { id: 'minecraft:vanishing_curse', namecn: '消失诅咒', nameen: 'Vanishing Curse', maxLvl: 1 }
+    { id: 'minecraft:protection', namecn: "保护", nameen: "Protection", maxLvl: 4 },
+    { id: 'minecraft:fire_protection', namecn: "火焰保护", nameen: "Fire Protection", maxLvl: 4 },
+    { id: 'minecraft:feather_falling', namecn: "摔落缓冲", nameen: "Feather Falling", maxLvl: 4 },
+    { id: 'minecraft:blast_protection', namecn: "爆炸保护", nameen: "Blast Protection", maxLvl: 4 },
+    { id: 'minecraft:projectile_protection', namecn: "弹射物保护", nameen: "Projectile Protection", maxLvl: 4 },
+    { id: 'minecraft:respiration', namecn: "水下呼吸", nameen: "Respiration", maxLvl: 3 },
+    { id: 'minecraft:aqua_affinity', namecn: "水下速掘", nameen: "Aqua Affinity", maxLvl: 1 },
+    { id: 'minecraft:thorns', namecn: "荆棘", nameen: "Thorns", maxLvl: 3 },
+    { id: 'minecraft:depth_strider', namecn: "深海探索者", nameen: "Depth Strider", maxLvl: 3 },
+    { id: 'minecraft:frost_walker', namecn: "冰霜行者", nameen: "Frost Walker", maxLvl: 2 },
+    { id: 'minecraft:binding_curse', namecn: "绑定诅咒", nameen: "Curse of Binding", maxLvl: 1 },
+    { id: 'minecraft:sharpness', namecn: "锋利", nameen: "Sharpness", maxLvl: 5 },
+    { id: 'minecraft:smite', namecn: "亡灵杀手", nameen: "Smite", maxLvl: 5 },
+    { id: 'minecraft:bane_of_arthropods', namecn: "节肢杀手", nameen: "Bane of Arthropods", maxLvl: 5 },
+    { id: 'minecraft:knockback', namecn: "击退", nameen: "Knockback", maxLvl: 2 },
+    { id: 'minecraft:fire_aspect', namecn: "火焰附加", nameen: "Fire Aspect", maxLvl: 2 },
+    { id: 'minecraft:looting', namecn: "抢夺", nameen: "Looting", maxLvl: 3 },
+    { id: 'minecraft:sweeping_edge', namecn: "横扫之刃", nameen: "Sweeping Edge", maxLvl: 3 },
+    { id: 'minecraft:efficiency', namecn: "效率", nameen: "Efficiency", maxLvl: 5 },
+    { id: 'minecraft:silk_touch', namecn: "精准采集", nameen: "Silk Touch", maxLvl: 1 },
+    { id: 'minecraft:unbreaking', namecn: "耐久", nameen: "Unbreaking", maxLvl: 3 },
+    { id: 'minecraft:fortune', namecn: "时运", nameen: "Fortune", maxLvl: 3 },
+    { id: 'minecraft:power', namecn: "力量", nameen: "Power", maxLvl: 5 },
+    { id: 'minecraft:punch', namecn: "冲击", nameen: "Punch", maxLvl: 2 },
+    { id: 'minecraft:flame', namecn: "火矢", nameen: "Flame", maxLvl: 1 },
+    { id: 'minecraft:infinity', namecn: "无限", nameen: "Infinity", maxLvl: 1 },
+    { id: 'minecraft:luck_of_the_sea', namecn: "海之眷顾", nameen: "Luck of the Sea", maxLvl: 3 },
+    { id: 'minecraft:lure', namecn: "饵钓", nameen: "Lure", maxLvl: 3 },
+    { id: 'minecraft:mending', namecn: "经验修补", nameen: "Mending", maxLvl: 1 },
+    { id: 'minecraft:vanishing_curse', namecn: "消失诅咒", nameen: "Curse of Vanishing", maxLvl: 1 },
+    { id: 'minecraft:breach', namecn: "破甲", nameen: "Breach", maxLvl: 4 },
+    { id: 'minecraft:channeling', namecn: "引雷", nameen: "Channeling", maxLvl: 1 },
+    { id: 'minecraft:density', namecn: "致密", nameen: "Density", maxLvl: 5 },
+    { id: 'minecraft:impaling', namecn: "穿刺", nameen: "Impaling", maxLvl: 5 },
+    { id: 'minecraft:loyalty', namecn: "忠诚", nameen: "Loyalty", maxLvl: 3 },
+    { id: 'minecraft:lunge', namecn: "突进", nameen: "Lunge", maxLvl: 3 },
+    { id: 'minecraft:multishot', namecn: "多重射击", nameen: "Multishot", maxLvl: 1 },
+    { id: 'minecraft:piercing', namecn: "穿透", nameen: "Piercing", maxLvl: 4 },
+    { id: 'minecraft:quick_charge', namecn: "快速装填", nameen: "Quick Charge", maxLvl: 3 },
+    { id: 'minecraft:riptide', namecn: "激流", nameen: "Riptide", maxLvl: 3 },
+    { id: 'minecraft:soul_speed', namecn: "灵魂疾行", nameen: "Soul Speed", maxLvl: 3 },
+    { id: 'minecraft:swift_sneak', namecn: "迅捷潜行", nameen: "Swift Sneak", maxLvl: 3 },
+    { id: 'minecraft:wind_burst', namecn: "风爆", nameen: "Wind Burst", maxLvl: 3 }
 ];
 
 const POTION_EFFECTS = [
     {
         id: 'healing',
-        namecn: '治疗 (Instant Health)',
-        nameen: 'Healing',
+        namecn: "瞬间治疗 (Instant Health)",
+        nameen: "Instant Health",
         variants: [
-            { id: 'minecraft:healing', namecn: '治疗药水 I', nameen: 'Healing I' },
-            { id: 'minecraft:strong_healing', namecn: '治疗药水 II', nameen: 'Healing II' }
+            { id: 'minecraft:healing', namecn: "治疗药水 I", nameen: "Potion of Healing I" },
+            { id: 'minecraft:strong_healing', namecn: "治疗药水 II", nameen: "Potion of Healing II" }
         ]
     },
     {
         id: 'harming',
-        namecn: '伤害 (Instant Damage)',
-        nameen: 'Harming',
+        namecn: "瞬间伤害 (Instant Damage)",
+        nameen: "Instant Damage",
         variants: [
-            { id: 'minecraft:harming', namecn: '伤害药水 I', nameen: 'Harming I' },
-            { id: 'minecraft:strong_harming', namecn: '伤害药水 II', nameen: 'Harming II' }
+            { id: 'minecraft:harming', namecn: "伤害药水 I", nameen: "Potion of Harming I" },
+            { id: 'minecraft:strong_harming', namecn: "伤害药水 II", nameen: "Potion of Harming II" }
         ]
     },
     {
         id: 'swiftness',
-        namecn: '迅捷 (Speed)',
-        nameen: 'Swiftness',
+        namecn: "迅捷 (Speed)",
+        nameen: "Speed",
         variants: [
-            { id: 'minecraft:swiftness', namecn: '迅捷药水 I (3:00)', nameen: 'Swiftness I' },
-            { id: 'minecraft:long_swiftness', namecn: '迅捷药水 I (延长 - 8:00)', nameen: 'Swiftness I (Extended)' },
-            { id: 'minecraft:strong_swiftness', namecn: '迅捷药水 II (1:30)', nameen: 'Swiftness II' }
+            { id: 'minecraft:swiftness', namecn: "迅捷药水 I (3:00)", nameen: "Potion of Swiftness I" },
+            { id: 'minecraft:long_swiftness', namecn: "迅捷药水 (延长 - 8:00)", nameen: "Potion of Swiftness (Extended)" },
+            { id: 'minecraft:strong_swiftness', namecn: "迅捷药水 II (1:30)", nameen: "Potion of Swiftness II" }
         ]
     },
     {
         id: 'slowness',
-        namecn: '缓慢 (Slowness)',
-        nameen: 'Slowness',
+        namecn: "缓慢 (Slowness)",
+        nameen: "Slowness",
         variants: [
-            { id: 'minecraft:slowness', namecn: '缓慢药水 I (1:30)', nameen: 'Slowness I' },
-            { id: 'minecraft:long_slowness', namecn: '缓慢药水 I (延长 - 4:00)', nameen: 'Slowness I (Extended)' },
-            { id: 'minecraft:strong_slowness', namecn: '缓慢药水 IV (0:20)', nameen: 'Slowness IV' }
+            { id: 'minecraft:slowness', namecn: "迟缓药水 I (1:30)", nameen: "Potion of Slowness I" },
+            { id: 'minecraft:long_slowness', namecn: "迟缓药水 (延长 - 4:00)", nameen: "Potion of Slowness (Extended)" },
+            { id: 'minecraft:strong_slowness', namecn: "迟缓药水 IV (0:20)", nameen: "Potion of Slowness IV" }
         ]
     },
     {
         id: 'strength',
-        namecn: '力量 (Strength)',
-        nameen: 'Strength',
+        namecn: "力量 (Strength)",
+        nameen: "Strength",
         variants: [
-            { id: 'minecraft:strength', namecn: '力量药水 I (3:00)', nameen: 'Strength I' },
-            { id: 'minecraft:long_strength', namecn: '力量药水 I (延长 - 8:00)', nameen: 'Strength I (Extended)' },
-            { id: 'minecraft:strong_strength', namecn: '力量药水 II (1:30)', nameen: 'Strength II' }
+            { id: 'minecraft:strength', namecn: "力量药水 I (3:00)", nameen: "Potion of Strength I" },
+            { id: 'minecraft:long_strength', namecn: "力量药水 (延长 - 8:00)", nameen: "Potion of Strength (Extended)" },
+            { id: 'minecraft:strong_strength', namecn: "力量药水 II (1:30)", nameen: "Potion of Strength II" }
         ]
     },
     {
         id: 'regeneration',
-        namecn: '再生 (Regeneration)',
-        nameen: 'Regeneration',
+        namecn: "生命恢复 (Regeneration)",
+        nameen: "Regeneration",
         variants: [
-            { id: 'minecraft:regeneration', namecn: '再生药水 I (0:45)', nameen: 'Regeneration I' },
-            { id: 'minecraft:long_regeneration', namecn: '再生药水 I (延长 - 1:30)', nameen: 'Regeneration I (Extended)' },
-            { id: 'minecraft:strong_regeneration', namecn: '再生药水 II (0:22)', nameen: 'Regeneration II' }
+            { id: 'minecraft:regeneration', namecn: "再生药水 I (0:45)", nameen: "Potion of Regeneration I" },
+            { id: 'minecraft:long_regeneration', namecn: "再生药水 (延长 - 1:30)", nameen: "Potion of Regeneration (Extended)" },
+            { id: 'minecraft:strong_regeneration', namecn: "再生药水 II (0:22)", nameen: "Potion of Regeneration II" }
         ]
     },
     {
         id: 'poison',
-        namecn: '剧毒 (Poison)',
-        nameen: 'Poison',
+        namecn: "中毒 (Poison)",
+        nameen: "Poison",
         variants: [
-            { id: 'minecraft:poison', namecn: '剧毒药水 I (0:45)', nameen: 'Poison I' },
-            { id: 'minecraft:long_poison', namecn: '剧毒药水 I (延长 - 1:30)', nameen: 'Poison I (Extended)' },
-            { id: 'minecraft:strong_poison', namecn: '剧毒药水 II (0:21)', nameen: 'Poison II' }
+            { id: 'minecraft:poison', namecn: "剧毒药水 I (0:45)", nameen: "Potion of Poison I" },
+            { id: 'minecraft:long_poison', namecn: "剧毒药水 (延长 - 1:30)", nameen: "Potion of Poison (Extended)" },
+            { id: 'minecraft:strong_poison', namecn: "剧毒药水 II (0:21)", nameen: "Potion of Poison II" }
         ]
     },
     {
         id: 'fire_resistance',
-        namecn: '抗火 (Fire Resistance)',
-        nameen: 'Fire Resistance',
+        namecn: "抗火 (Fire Resistance)",
+        nameen: "Fire Resistance",
         variants: [
-            { id: 'minecraft:fire_resistance', namecn: '抗火药水 (3:00)', nameen: 'Fire Resistance' },
-            { id: 'minecraft:long_fire_resistance', namecn: '抗火药水 (延长 - 8:00)', nameen: 'Fire Resistance (Extended)' }
+            { id: 'minecraft:fire_resistance', namecn: "抗火药水 (3:00)", nameen: "Potion of Fire Resistance" },
+            { id: 'minecraft:long_fire_resistance', namecn: "抗火药水 (延长 - 8:00)", nameen: "Potion of Fire Resistance (Extended)" }
         ]
     },
     {
         id: 'night_vision',
-        namecn: '夜视 (Night Vision)',
-        nameen: 'Night Vision',
+        namecn: "夜视 (Night Vision)",
+        nameen: "Night Vision",
         variants: [
-            { id: 'minecraft:night_vision', namecn: '夜视药水 (3:00)', nameen: 'Night Vision' },
-            { id: 'minecraft:long_night_vision', namecn: '夜视药水 (延长 - 8:00)', nameen: 'Night Vision (Extended)' }
+            { id: 'minecraft:night_vision', namecn: "夜视药水 (3:00)", nameen: "Potion of Night Vision" },
+            { id: 'minecraft:long_night_vision', namecn: "夜视药水 (延长 - 8:00)", nameen: "Potion of Night Vision (Extended)" }
         ]
     },
     {
         id: 'invisibility',
-        namecn: '隐形 (Invisibility)',
-        nameen: 'Invisibility',
+        namecn: "隐身 (Invisibility)",
+        nameen: "Invisibility",
         variants: [
-            { id: 'minecraft:invisibility', namecn: '隐形药水 (3:00)', nameen: 'Invisibility' },
-            { id: 'minecraft:long_invisibility', namecn: '隐形药水 (延长 - 8:00)', nameen: 'Invisibility (Extended)' }
+            { id: 'minecraft:invisibility', namecn: "隐身药水 (3:00)", nameen: "Potion of Invisibility" },
+            { id: 'minecraft:long_invisibility', namecn: "隐身药水 (延长 - 8:00)", nameen: "Potion of Invisibility (Extended)" }
         ]
     },
     {
         id: 'water_breathing',
-        namecn: '水下呼吸 (Water Breathing)',
-        nameen: 'Water Breathing',
+        namecn: "水下呼吸 (Water Breathing)",
+        nameen: "Water Breathing",
         variants: [
-            { id: 'minecraft:water_breathing', namecn: '水下呼吸药水 (3:00)', nameen: 'Water Breathing' },
-            { id: 'minecraft:long_water_breathing', namecn: '水下呼吸药水 (延长 - 8:00)', nameen: 'Water Breathing (Extended)' }
+            { id: 'minecraft:water_breathing', namecn: "水肺药水 (3:00)", nameen: "Potion of Water Breathing" },
+            { id: 'minecraft:long_water_breathing', namecn: "水肺药水 (延长 - 8:00)", nameen: "Potion of Water Breathing (Extended)" }
         ]
     },
     {
         id: 'weakness',
-        namecn: '虚弱 (Weakness)',
-        nameen: 'Weakness',
+        namecn: "虚弱 (Weakness)",
+        nameen: "Weakness",
         variants: [
-            { id: 'minecraft:weakness', namecn: '虚弱药水 (1:30)', nameen: 'Weakness' },
-            { id: 'minecraft:long_weakness', namecn: '虚弱药水 (延长 - 4:00)', nameen: 'Weakness (Extended)' }
+            { id: 'minecraft:weakness', namecn: "虚弱药水 (1:30)", nameen: "Potion of Weakness" },
+            { id: 'minecraft:long_weakness', namecn: "虚弱药水 (延长 - 4:00)", nameen: "Potion of Weakness (Extended)" }
         ]
     },
     {
         id: 'slow_falling',
-        namecn: '缓降 (Slow Falling)',
-        nameen: 'Slow Falling',
+        namecn: "缓降 (Slow Falling)",
+        nameen: "Slow Falling",
         variants: [
-            { id: 'minecraft:slow_falling', namecn: '缓降药水 (1:30)', nameen: 'Slow Falling' },
-            { id: 'minecraft:long_slow_falling', namecn: '缓降药水 (延长 - 4:00)', nameen: 'Slow Falling (Extended)' }
+            { id: 'minecraft:slow_falling', namecn: "缓降药水 (1:30)", nameen: "Potion of Slow Falling" },
+            { id: 'minecraft:long_slow_falling', namecn: "缓降药水 (延长 - 4:00)", nameen: "Potion of Slow Falling (Extended)" }
+        ]
+    },
+    {
+        id: 'leaping',
+        namecn: "跳跃提升 (Jump Boost)",
+        nameen: "Jump Boost",
+        variants: [
+            { id: 'minecraft:leaping', namecn: "跳跃药水 I (3:00)", nameen: "Potion of Leaping I" },
+            { id: 'minecraft:long_leaping', namecn: "跳跃药水 (延长 - 8:00)", nameen: "Potion of Leaping (Extended)" },
+            { id: 'minecraft:strong_leaping', namecn: "跳跃药水 II (1:30)", nameen: "Potion of Leaping II" }
+        ]
+    },
+    {
+        id: 'turtle_master',
+        namecn: "神龟药水 (Turtle Master)",
+        nameen: "Turtle Master",
+        variants: [
+            { id: 'minecraft:turtle_master', namecn: "神龟药水 I (0:20)", nameen: "Potion of the Turtle Master I" },
+            { id: 'minecraft:long_turtle_master', namecn: "神龟药水 (延长 - 0:40)", nameen: "Potion of the Turtle Master (Extended)" },
+            { id: 'minecraft:strong_turtle_master', namecn: "神龟药水 II (0:20)", nameen: "Potion of the Turtle Master II" }
+        ]
+    },
+    {
+        id: 'luck',
+        namecn: "幸运 (Luck)",
+        nameen: "Luck",
+        variants: [
+            { id: 'minecraft:luck', namecn: "幸运药水 (5:00)", nameen: "Potion of Luck" }
+        ]
+    },
+    {
+        id: 'freezing',
+        namecn: "冰冻 (Freezing)",
+        nameen: "Freezing",
+        variants: [
+            { id: 'minecraft:freezing', namecn: "冰冻药水 (0:45)", nameen: "Potion of Freezing" },
+            { id: 'minecraft:long_freezing', namecn: "冰冻药水 (延长 - 1:30)", nameen: "Potion of Freezing (Extended)" }
+        ]
+    },
+    {
+        id: 'wind_charged',
+        namecn: "蓄风 (Wind Charged)",
+        nameen: "Wind Charged",
+        variants: [
+            { id: 'minecraft:wind_charged', namecn: "蓄风药水 (3:00)", nameen: "Potion of Wind Charging" }
+        ]
+    },
+    {
+        id: 'weaving',
+        namecn: "盘丝 (Weaving)",
+        nameen: "Weaving",
+        variants: [
+            { id: 'minecraft:weaving', namecn: "盘丝药水 (3:00)", nameen: "Potion of Weaving" }
+        ]
+    },
+    {
+        id: 'oozing',
+        namecn: "渗浆 (Oozing)",
+        nameen: "Oozing",
+        variants: [
+            { id: 'minecraft:oozing', namecn: "渗浆药水 (3:00)", nameen: "Potion of Oozing" }
+        ]
+    },
+    {
+        id: 'infested',
+        namecn: "寄生 (Infested)",
+        nameen: "Infested",
+        variants: [
+            { id: 'minecraft:infested', namecn: "虫蚀药水 (3:00)", nameen: "Potion of Infestation" }
         ]
     },
     {
@@ -224,50 +306,61 @@ const POTION_EFFECTS = [
         namecn: '基础/粗制 (Base)',
         nameen: 'Base Potions',
         variants: [
-            { id: 'minecraft:water', namecn: '普通水瓶', nameen: 'Water Bottle' },
-            { id: 'minecraft:mundane', namecn: '平凡的药水', nameen: 'Mundane Potion' },
-            { id: 'minecraft:thick', namecn: '浓稠的药水', nameen: 'Thick Potion' },
-            { id: 'minecraft:awkward', namecn: '粗制药水', nameen: 'Awkward Potion' }
+            { id: 'minecraft:water', namecn: "水瓶", nameen: "Water Bottle" },
+            { id: 'minecraft:mundane', namecn: "平凡的药水", nameen: "Mundane Potion" },
+            { id: 'minecraft:thick', namecn: "浓稠的药水", nameen: "Thick Potion" },
+            { id: 'minecraft:awkward', namecn: "粗制的药水", nameen: "Awkward Potion" }
         ]
     }
 ];
 const STATUS_EFFECTS = [
-    { id: 'minecraft:speed', namecn: '速度 (Speed)', nameen: 'Speed' },
-    { id: 'minecraft:slowness', namecn: '缓慢 (Slowness)', nameen: 'Slowness' },
-    { id: 'minecraft:haste', namecn: '急迫 (Haste)', nameen: 'Haste' },
-    { id: 'minecraft:mining_fatigue', namecn: '挖掘疲劳 (Mining Fatigue)', nameen: 'Mining Fatigue' },
-    { id: 'minecraft:strength', namecn: '力量 (Strength)', nameen: 'Strength' },
-    { id: 'minecraft:instant_health', namecn: '瞬间治疗 (Instant Health)', nameen: 'Instant Health' },
-    { id: 'minecraft:instant_damage', namecn: '瞬间伤害 (Instant Damage)', nameen: 'Instant Damage' },
-    { id: 'minecraft:jump_boost', namecn: '提升弹跳力 (Jump Boost)', nameen: 'Jump Boost' },
-    { id: 'minecraft:regeneration', namecn: '生命恢复 (Regeneration)', nameen: 'Regeneration' },
-    { id: 'minecraft:resistance', namecn: '抗性提升 (Resistance)', nameen: 'Resistance' },
-    { id: 'minecraft:fire_resistance', namecn: '抗火 (Fire Resistance)', nameen: 'Fire Resistance' },
-    { id: 'minecraft:water_breathing', namecn: '水下呼吸 (Water Breathing)', nameen: 'Water Breathing' },
-    { id: 'minecraft:invisibility', namecn: '隐形 (Invisibility)', nameen: 'Invisibility' },
-    { id: 'minecraft:blindness', namecn: '失明 (Blindness)', nameen: 'Blindness' },
-    { id: 'minecraft:night_vision', namecn: '夜视 (Night Vision)', nameen: 'Night Vision' },
-    { id: 'minecraft:hunger', namecn: '饥饿 (Hunger)', nameen: 'Hunger' },
-    { id: 'minecraft:weakness', namecn: '虚弱 (Weakness)', nameen: 'Weakness' },
-    { id: 'minecraft:poison', namecn: '中毒 (Poison)', nameen: 'Poison' },
-    { id: 'minecraft:wither', namecn: '凋零 (Wither)', nameen: 'Wither' },
-    { id: 'minecraft:health_boost', namecn: '生命值提升 (Health Boost)', nameen: 'Health Boost' },
-    { id: 'minecraft:absorption', namecn: '伤害吸收 (Absorption)', nameen: 'Absorption' },
-    { id: 'minecraft:saturation', namecn: '饱和 (Saturation)', nameen: 'Saturation' },
-    { id: 'minecraft:glowing', namecn: '发光 (Glowing)', nameen: 'Glowing' },
-    { id: 'minecraft:levitation', namecn: '飘浮 (Levitation)', nameen: 'Levitation' },
-    { id: 'minecraft:slow_falling', namecn: '缓降 (Slow Falling)', nameen: 'Slow Falling' },
-    { id: 'minecraft:conduit_power', namecn: '潮汐能量 (Conduit Power)', nameen: 'Conduit Power' },
-    { id: 'minecraft:dolphins_grace', namecn: '海豚恩惠 (Dolphins Grace)', nameen: 'Dolphins Grace' },
-    { id: 'minecraft:bad_omen', namecn: '不祥之兆 (Bad Omen)', nameen: 'Bad Omen' },
-    { id: 'minecraft:hero_of_the_village', namecn: '村庄英雄 (Hero of the Village)', nameen: 'Hero of the Village' },
-    { id: 'minecraft:darkness', namecn: '黑暗 (Darkness)', nameen: 'Darkness' }
+    { id: 'minecraft:absorption', namecn: "伤害吸收 (Absorption)", nameen: "Absorption" },
+    { id: 'minecraft:bad_omen', namecn: "不祥之兆 (Bad Omen)", nameen: "Bad Omen" },
+    { id: 'minecraft:blindness', namecn: "失明 (Blindness)", nameen: "Blindness" },
+    { id: 'minecraft:breath_of_the_nautilus', namecn: "鹦鹉螺之息 (Breath of the Nautilus)", nameen: "Breath of the Nautilus" },
+    { id: 'minecraft:conduit_power', namecn: "潮涌能量 (Conduit Power)", nameen: "Conduit Power" },
+    { id: 'minecraft:darkness', namecn: "黑暗 (Darkness)", nameen: "Darkness" },
+    { id: 'minecraft:dolphins_grace', namecn: "海豚的恩惠 (Dolphin's Grace)", nameen: "Dolphin's Grace" },
+    { id: 'minecraft:fire_resistance', namecn: "抗火 (Fire Resistance)", nameen: "Fire Resistance" },
+    { id: 'minecraft:freezing', namecn: "冰冻 (Freezing)", nameen: "Freezing" },
+    { id: 'minecraft:glowing', namecn: "发光 (Glowing)", nameen: "Glowing" },
+    { id: 'minecraft:haste', namecn: "急迫 (Haste)", nameen: "Haste" },
+    { id: 'minecraft:health_boost', namecn: "生命提升 (Health Boost)", nameen: "Health Boost" },
+    { id: 'minecraft:hero_of_the_village', namecn: "村庄英雄 (Hero of the Village)", nameen: "Hero of the Village" },
+    { id: 'minecraft:hunger', namecn: "饥饿 (Hunger)", nameen: "Hunger" },
+    { id: 'minecraft:infested', namecn: "寄生 (Infested)", nameen: "Infested" },
+    { id: 'minecraft:instant_damage', namecn: "瞬间伤害 (Instant Damage)", nameen: "Instant Damage" },
+    { id: 'minecraft:instant_health', namecn: "瞬间治疗 (Instant Health)", nameen: "Instant Health" },
+    { id: 'minecraft:invisibility', namecn: "隐身 (Invisibility)", nameen: "Invisibility" },
+    { id: 'minecraft:jump_boost', namecn: "跳跃提升 (Jump Boost)", nameen: "Jump Boost" },
+    { id: 'minecraft:levitation', namecn: "飘浮 (Levitation)", nameen: "Levitation" },
+    { id: 'minecraft:luck', namecn: "幸运 (Luck)", nameen: "Luck" },
+    { id: 'minecraft:mining_fatigue', namecn: "挖掘疲劳 (Mining Fatigue)", nameen: "Mining Fatigue" },
+    { id: 'minecraft:nausea', namecn: "反胃 (Nausea)", nameen: "Nausea" },
+    { id: 'minecraft:night_vision', namecn: "夜视 (Night Vision)", nameen: "Night Vision" },
+    { id: 'minecraft:oozing', namecn: "渗浆 (Oozing)", nameen: "Oozing" },
+    { id: 'minecraft:poison', namecn: "中毒 (Poison)", nameen: "Poison" },
+    { id: 'minecraft:raid_omen', namecn: "袭击之兆 (Raid Omen)", nameen: "Raid Omen" },
+    { id: 'minecraft:regeneration', namecn: "生命恢复 (Regeneration)", nameen: "Regeneration" },
+    { id: 'minecraft:resistance', namecn: "抗性提升 (Resistance)", nameen: "Resistance" },
+    { id: 'minecraft:saturation', namecn: "饱和 (Saturation)", nameen: "Saturation" },
+    { id: 'minecraft:slow_falling', namecn: "缓降 (Slow Falling)", nameen: "Slow Falling" },
+    { id: 'minecraft:slowness', namecn: "缓慢 (Slowness)", nameen: "Slowness" },
+    { id: 'minecraft:speed', namecn: "迅捷 (Speed)", nameen: "Speed" },
+    { id: 'minecraft:strength', namecn: "力量 (Strength)", nameen: "Strength" },
+    { id: 'minecraft:trial_omen', namecn: "试炼之兆 (Trial Omen)", nameen: "Trial Omen" },
+    { id: 'minecraft:unluck', namecn: "霉运 (Bad Luck)", nameen: "Bad Luck" },
+    { id: 'minecraft:water_breathing', namecn: "水下呼吸 (Water Breathing)", nameen: "Water Breathing" },
+    { id: 'minecraft:weakness', namecn: "虚弱 (Weakness)", nameen: "Weakness" },
+    { id: 'minecraft:weaving', namecn: "盘丝 (Weaving)", nameen: "Weaving" },
+    { id: 'minecraft:wind_charged', namecn: "蓄风 (Wind Charged)", nameen: "Wind Charged" },
+    { id: 'minecraft:wither', namecn: "凋零 (Wither)", nameen: "Wither" }
 ];
 
 export default {
     components: { Avatar },
     template: `
-    <div>
+    <div class="player-manager-view">
         <div class="page-header d-flex justify-content-between align-items-center">
             <h3 class="m-0 fw-bold"><i class="fa-solid fa-users me-2 text-primary"></i>{{ $t('players.title') }}</h3>
         </div>
@@ -297,7 +390,7 @@ export default {
                                     <div class="fw-bold text-truncate">{{ p }}</div>
                                     <div v-if="playerPings[p] !== undefined" class="small text-muted d-flex align-items-center gap-1">
                                         <i class="fa-solid fa-wifi" :class="pingClass(playerPings[p])" style="font-size:0.7rem"></i>
-                                        <span>{{ playerPings[p] }}ms</span>
+                                        <span>{{ playerPings[p] >= 0 ? playerPings[p] + 'ms' : '—' }}</span>
                                     </div>
                                 </div>
                                 <div class="dropdown">
@@ -419,7 +512,7 @@ export default {
                                 <button type="button" class="btn-close" @click="mobileActionPlayer = null"></button>
                             </div>
                             <div class="modal-body p-3 overflow-auto custom-scrollbar" style="max-height: 70vh;">
-                                <div class="text-uppercase text-muted fw-bold small mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">常规管理</div>
+                                <div class="text-uppercase text-muted fw-bold small mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ $t('players.mobile_general') }}</div>
                                 <div class="row g-2 mb-3">
                                     <div class="col-6">
                                         <button class="btn btn-outline-secondary w-100 py-2 d-flex align-items-center justify-content-start gap-2 rounded-3 text-start small fw-semibold"
@@ -472,7 +565,7 @@ export default {
                                     </div>
                                 </div>
 
-                                <div class="text-uppercase text-muted fw-bold small mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">快捷指令</div>
+                                <div class="text-uppercase text-muted fw-bold small mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ $t('players.mobile_quick_commands') }}</div>
                                 <div class="d-flex flex-wrap gap-2 mb-3">
                                     <button class="btn btn-sm btn-outline-secondary" @click="handleMobileAction(() => sendCmd('clear ' + mobileActionPlayer))">
                                         <i class="fa-solid fa-broom me-1 text-warning"></i>{{ $t('players.clear_inv') }}
@@ -494,7 +587,7 @@ export default {
                                     </button>
                                 </div>
 
-                                <div class="text-uppercase text-danger fw-bold small mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">危险操作</div>
+                                <div class="text-uppercase text-danger fw-bold small mb-2" style="font-size: 0.7rem; letter-spacing: 0.05em;">{{ $t('players.mobile_danger') }}</div>
                                 <div class="d-flex flex-wrap gap-2">
                                     <button class="btn btn-sm btn-outline-warning" @click="handleMobileAction(() => sendCmd('kick ' + mobileActionPlayer))">
                                         <i class="fa-solid fa-right-from-bracket me-1"></i>{{ $t('players.kick') }}
@@ -563,21 +656,21 @@ export default {
                                     <!-- 玩家头颅配置 -->
                                     <div v-if="selectedItem.id === 'minecraft:player_head'" class="row g-2 align-items-center">
                                         <div class="col-12">
-                                            <label class="form-label small fw-bold text-muted mb-1">自定义皮肤拥有者名称 (Player Skin Name)</label>
-                                            <input type="text" class="form-control form-control-sm" placeholder="输入玩家游戏名 (如: Steve / Alex)" v-model="skullOwner">
+                                            <label class="form-label small fw-bold text-muted mb-1">{{ $t('players.skin_owner_label') }}</label>
+                                            <input type="text" class="form-control form-control-sm" :placeholder="$t('players.skin_owner_placeholder')" v-model="skullOwner">
                                         </div>
                                     </div>
 
                                     <!-- 普通装备附魔开关 -->
                                     <div v-if="isEnchantable && selectedItem.id !== 'minecraft:enchanted_book'" class="form-check form-switch mb-2">
                                         <input class="form-check-input" type="checkbox" role="switch" id="attachEnchantSwitch" v-model="attachEnchantment">
-                                        <label class="form-check-label small fw-bold text-muted" for="attachEnchantSwitch">附加附魔属性 (Attach Enchantment)</label>
+                                        <label class="form-check-label small fw-bold text-muted" for="attachEnchantSwitch">{{ $t('players.attach_enchant') }}</label>
                                     </div>
 
                                     <!-- 附魔配置 (附魔书，或装备启用了附加附魔) -->
                                     <div v-if="selectedItem.id === 'minecraft:enchanted_book' || (isEnchantable && attachEnchantment && selectedItem.id !== 'minecraft:enchanted_book')" class="row g-2 align-items-center">
                                         <div class="col-sm-6">
-                                            <label class="form-label small fw-bold text-muted mb-1">选择附魔属性</label>
+                                            <label class="form-label small fw-bold text-muted mb-1">{{ $t('players.select_enchant') }}</label>
                                             <select class="form-select form-select-sm" v-model="selectedEnchantment">
                                                 <option v-for="ench in ENCHANTMENTS" :key="ench.id" :value="ench.id">
                                                     {{ store.lang === 'zh' ? ench.namecn : ench.nameen }} ({{ ench.id.split(':')[1] }})
@@ -585,10 +678,10 @@ export default {
                                             </select>
                                         </div>
                                         <div class="col-sm-6">
-                                            <label class="form-label small fw-bold text-muted mb-1">选择附魔等级</label>
+                                            <label class="form-label small fw-bold text-muted mb-1">{{ $t('players.select_enchant_level') }}</label>
                                             <select class="form-select form-select-sm" v-model="enchantmentLevel">
                                                 <option v-for="lvl in currentEnchantmentLevels" :key="lvl" :value="lvl">
-                                                    等级 {{ romanize(lvl) }} (Level {{ lvl }})
+                                                    {{ $t('players.level_option', { roman: romanize(lvl), level: lvl }) }}
                                                 </option>
                                             </select>
                                         </div>
@@ -597,7 +690,7 @@ export default {
                                     <!-- 药水配置 -->
                                     <div v-if="['minecraft:potion', 'minecraft:splash_potion', 'minecraft:lingering_potion'].includes(selectedItem.id)" class="row g-2 align-items-center">
                                         <div class="col-sm-6">
-                                            <label class="form-label small fw-bold text-muted mb-1">选择药水效果</label>
+                                            <label class="form-label small fw-bold text-muted mb-1">{{ $t('players.select_potion_effect') }}</label>
                                             <select class="form-select form-select-sm" v-model="selectedPotionEffect">
                                                 <option v-for="eff in POTION_EFFECTS" :key="eff.id" :value="eff.id">
                                                     {{ store.lang === 'zh' ? eff.namecn : eff.nameen }}
@@ -605,7 +698,7 @@ export default {
                                             </select>
                                         </div>
                                         <div class="col-sm-6">
-                                            <label class="form-label small fw-bold text-muted mb-1">选择药水类型/时长</label>
+                                            <label class="form-label small fw-bold text-muted mb-1">{{ $t('players.select_potion_variant') }}</label>
                                             <select class="form-select form-select-sm" v-model="selectedPotionVariant">
                                                 <option v-for="v in currentPotionVariants" :key="v.id" :value="v.id">
                                                     {{ store.lang === 'zh' ? v.namecn : v.nameen }}
@@ -713,7 +806,7 @@ export default {
                                     <button class="btn btn-xs btn-outline-secondary py-1 px-2 text-xs" @click="effectDuration = 60">1m</button>
                                     <button class="btn btn-xs btn-outline-secondary py-1 px-2 text-xs" @click="effectDuration = 300">5m</button>
                                     <button class="btn btn-xs btn-outline-secondary py-1 px-2 text-xs" @click="effectDuration = 1800">30m</button>
-                                    <button class="btn btn-xs btn-outline-secondary py-1 px-2 text-xs" @click="effectDuration = 99999">永久 (Infinite)</button>
+                                    <button class="btn btn-xs btn-outline-secondary py-1 px-2 text-xs" @click="effectDuration = 99999">{{ $t('players.infinite') }}</button>
                                 </div>
                                 <!-- 选项选项 -->
                                 <div class="form-check form-switch mb-2">
@@ -786,7 +879,7 @@ export default {
             if (!selectedItem.value) return false;
             const id = selectedItem.value.id;
             if (id === 'minecraft:enchanted_book') return true;
-            const keywords = ['sword', 'pickaxe', 'axe', 'shovel', 'hoe', 'helmet', 'chestplate', 'leggings', 'boots', 'bow', 'crossbow', 'trident', 'shield', 'elytra', 'fishing_rod', 'shears', 'flint_and_steel', 'brush', 'mace'];
+            const keywords = ['sword', 'pickaxe', 'axe', 'shovel', 'hoe', 'helmet', 'chestplate', 'leggings', 'boots', 'bow', 'crossbow', 'trident', 'spear', 'shield', 'elytra', 'fishing_rod', 'shears', 'flint_and_steel', 'brush', 'mace'];
             return keywords.some(k => id.includes(k));
         });
 
@@ -895,6 +988,7 @@ export default {
         });
 
         const pingClass = (ping) => {
+            if (ping < 0) return 'text-secondary';
             if (ping < 50) return 'text-success';
             if (ping < 150) return 'text-warning';
             return 'text-danger';

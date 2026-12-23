@@ -181,7 +181,7 @@ const LazyModCard = {
 export default {
     components: { LazyModRow, LazyModCard },
     template: `
-    <div class="h-100 d-flex flex-column overflow-hidden"
+    <div class="h-100 d-flex flex-column overflow-hidden mods-manager-view"
          @dragenter.prevent="dragCounter++; isDragging = true" 
          @dragleave.prevent="dragCounter--; if (dragCounter <= 0) { isDragging = false; dragCounter = 0; }" 
          @dragover.prevent 
@@ -198,13 +198,13 @@ export default {
             
 
             <div class="card shadow-sm d-flex flex-column border-0 overflow-hidden" style="flex: 1; min-height: 0; border-radius: 16px;">
-                <div class="card-header d-flex flex-wrap gap-2 p-2 align-items-center bg-body-tertiary border-0" style="z-index: 5;">
-                    <div class="input-group input-group-sm mb-0 flex-shrink-0" style="width: 120px;">
+                <div class="card-header mods-toolbar d-flex flex-wrap gap-2 p-2 align-items-center bg-body-tertiary border-0" :class="{ 'has-selection': selectedFiles.length > 0 }" style="z-index: 5;">
+                    <div class="input-group input-group-sm mb-0 flex-shrink-0 mods-search" style="width: 120px;">
                         <span class="input-group-text border-0 bg-body shadow-sm"><i class="fa-solid fa-search"></i></span>
                         <input type="text" class="form-control border-0 bg-body shadow-sm px-1" v-model="searchQuery" :placeholder="$t('common.search')">
                     </div>
                     <div class="vr mx-1 d-none d-sm-block"></div>
-                    <div class="d-flex gap-1 flex-wrap flex-grow-1">
+                    <div class="d-flex gap-1 flex-wrap flex-grow-1 mods-selection-actions">
                         <button class="btn btn-sm btn-outline-warning border rounded-3 px-2 py-1 flex-grow-1 flex-md-grow-0" style="font-size: 0.75rem;" @click="operateFiles('disable', selectedFiles)" :disabled="!selectedFiles.length">
                             <i class="fa-solid fa-ban me-1"></i><span class="d-none d-md-inline">{{ $t('files.disable') }}</span><span class="d-inline d-md-none">{{ $t('files.disable') }}</span>
                         </button>
@@ -215,24 +215,24 @@ export default {
                             <i class="fa-solid fa-trash me-1"></i><span class="d-none d-md-inline">{{ $t('common.delete') }}</span><span class="d-inline d-md-none">{{ $t('common.delete') }}</span>
                         </button>
                     </div>
-                    <div class="ms-auto flex-shrink-0 d-flex align-items-center gap-2">
+                    <div class="ms-auto flex-shrink-0 d-flex align-items-center gap-2 mods-toolbar-actions">
                         <!-- 冲突检测按钮 -->
-                        <button v-if="duplicateModGroups.length > 0" class="btn btn-sm btn-outline-warning rounded-pill px-2.5 px-md-3 shadow-sm fw-bold d-flex align-items-center gap-1.5" @click="openConflictModal" type="button">
+                        <button v-if="duplicateModGroups.length > 0" class="btn btn-sm btn-outline-warning rounded-pill px-2.5 px-md-3 shadow-sm fw-bold d-flex align-items-center gap-1.5 mods-conflict-btn" @click="openConflictModal" type="button">
                             <i class="fa-solid fa-triangle-exclamation"></i>
-                            <span>{{ $t('mods.conflict_btn') }}</span>
+                            <span class="conflict-label">{{ $t('mods.conflict_btn') }}</span>
                             <span class="badge bg-warning text-dark rounded-pill" style="font-size: 0.65rem; padding: 0.25em 0.55em; line-height: 1;">{{ duplicateModGroups.length }}</span>
                         </button>
                         
                         <!-- 上传下拉 -->
-                        <div class="dropdown">
+                        <div class="dropdown mods-upload-wrap">
                             <input type="file" ref="modInput" multiple class="d-none" @change="(e)=>uploadFiles(e)">
                             <input type="file" ref="modFolderInput" webkitdirectory multiple class="d-none" @change="(e)=>uploadFiles(e)">
-                            <button class="btn btn-sm btn-primary rounded-pill px-2 px-md-3 shadow-sm fw-bold d-flex align-items-center gap-1 dropdown-toggle"
+                            <button class="btn btn-sm btn-primary rounded-pill px-2 px-md-3 shadow-sm fw-bold d-flex align-items-center gap-1 dropdown-toggle mods-upload-btn"
                                 :class="{ show: uploadDropdownVisible }"
                                 @click="toggleUploadDropdown($event)"
                                 type="button">
                                 <i class="fa-solid fa-cloud-arrow-up"></i>
-                                <span>{{ isPluginMode ? $t('mods.upload_plugin') : $t('mods.upload_mod') }}</span>
+                                <span class="upload-label">{{ isPluginMode ? $t('mods.upload_plugin') : $t('mods.upload_mod') }}</span>
                             </button>
                             <ul class="dropdown-menu dropdown-menu-end border-0 shadow-lg rounded-3 py-1 mt-1"
                                 :class="{ show: uploadDropdownVisible }"
@@ -294,7 +294,7 @@ export default {
                     </div>
 
                     <!-- Mobile Card View -->
-                    <div class="d-md-none h-100 overflow-auto custom-scrollbar p-2.5 d-flex flex-column gap-2">
+                    <div class="d-md-none h-100 overflow-auto custom-scrollbar mods-mobile-list d-flex flex-column gap-2">
                         <div v-if="loadingList" class="text-center py-5">
                             <div class="spinner-border text-primary" role="status"></div>
                             <div class="mt-2 text-muted small">{{ $t('common.loading') }}...</div>
@@ -640,12 +640,42 @@ export default {
                 </div>
             </Transition>
         </Teleport>
+
+        <!-- 移动端悬浮球工具栏 -->
+        <div v-if="mobileToolbarOpen" class="mobile-fab-backdrop d-md-none" @click="mobileToolbarOpen = false"></div>
+        <div class="mobile-action-panel d-md-none" :class="{ open: mobileToolbarOpen }">
+            <div class="mobile-action-grid">
+                <button type="button" class="mobile-action-item" @click="$refs.modInput.click(); mobileToolbarOpen = false">
+                    <i class="fa-solid fa-file text-primary"></i>{{ $t('mods.upload_file') }}
+                </button>
+                <button type="button" class="mobile-action-item" @click="$refs.modFolderInput.click(); mobileToolbarOpen = false">
+                    <i class="fa-solid fa-folder text-warning"></i>{{ $t('mods.upload_folder') }}
+                </button>
+                <button v-if="duplicateModGroups.length > 0" type="button" class="mobile-action-item" @click="openConflictModal(); mobileToolbarOpen = false">
+                    <i class="fa-solid fa-triangle-exclamation text-warning"></i>{{ $t('mods.conflict_btn') }} ({{ duplicateModGroups.length }})
+                </button>
+                <button type="button" class="mobile-action-item" :disabled="!selectedFiles.length" @click="operateFiles('disable', selectedFiles); mobileToolbarOpen = false">
+                    <i class="fa-solid fa-ban text-warning"></i>{{ $t('files.disable') }}
+                </button>
+                <button type="button" class="mobile-action-item" :disabled="!selectedFiles.length" @click="operateFiles('enable', selectedFiles); mobileToolbarOpen = false">
+                    <i class="fa-solid fa-check text-success"></i>{{ $t('files.enable') }}
+                </button>
+                <button type="button" class="mobile-action-item text-danger" :disabled="!selectedFiles.length" @click="askDelete(selectedFiles); mobileToolbarOpen = false">
+                    <i class="fa-solid fa-trash"></i>{{ $t('common.delete') }}
+                </button>
+            </div>
+        </div>
+        <button type="button" class="mobile-action-fab d-md-none" :class="{ active: mobileToolbarOpen }" @click="mobileToolbarOpen = !mobileToolbarOpen" :aria-label="$t('common.actions')">
+            <i class="fa-solid fa-screwdriver-wrench"></i>
+            <span v-if="selectedFiles.length" class="fab-badge">{{ selectedFiles.length }}</span>
+        </button>
     </div>
     `,
     setup() {
         const fileList = ref([]);
         const notFound = ref(false);
         const selectedFiles = ref([]);
+        const mobileToolbarOpen = ref(false);
         const selectAll = ref(false);
         const searchQuery = ref('');
         const modInput = ref(null);
@@ -1135,6 +1165,7 @@ export default {
             nonCompliantCheckedCount, hasAnySelectedFiles, handleDrop, confirmUploadFromModal,
             formatSize, duplicateModGroups, resolveConflictKeep, getEarliestTime, formatModTime,
             uploadDropdownVisible, toggleUploadDropdown,
+            mobileToolbarOpen,
             conflictModal, openConflictModal,
             isPluginMode, extensionDir,
             DEFAULT_ICON

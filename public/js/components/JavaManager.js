@@ -179,7 +179,7 @@ export default {
         const installed = ref([]);
         const available = ref([]);
         const sources = ref([]);
-        const ltsVersions = ref([8, 11, 17, 21]);
+        const ltsVersions = ref([8, 11, 17, 21, 25]);
         const selectedSource = ref('adoptium');
         const loadingInstalled = ref(false);
         const loadingAvailable = ref(false);

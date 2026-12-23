@@ -9,7 +9,7 @@ export default {
         <!-- 顶部标题栏 -->
         <div class="ps-header">
             <div class="ps-header-left">
-                <button type="button" class="btn-back ps-back" @click="store.view = store.prevView || 'instance-manager'" title="返回">
+                <button type="button" class="btn-back ps-back" @click="store.view = store.prevView || 'instance-manager'" :title="$t('common.back')">
                     <i class="fa-solid fa-chevron-left"></i>
                 </button>
                 <div class="ps-header-title">
@@ -35,7 +35,7 @@ export default {
         <div v-else class="ps-layout">
             <!-- 侧边导航 -->
             <aside class="ps-sidebar">
-                <div class="ps-sidebar-title">设置导航</div>
+                <div class="ps-sidebar-title">{{ $t('panel_settings.ps_nav') }}</div>
                 <nav class="ps-nav">
                     <button v-for="tab in settingsTabs" :key="tab.id" type="button" class="ps-nav-item"
                         :class="{ active: activeSettingsTab === tab.id }"
@@ -57,14 +57,14 @@ export default {
                             <span class="ps-panel-icon tone-blue"><i class="fa-solid fa-sliders"></i></span>
                             <div class="ps-panel-head-text">
                                 <h4>{{ $t('panel_settings.basic') }}</h4>
-                                <p>配置面板核心运行参数、监听端口、默认语言与主题偏好</p>
+                                <p>{{ $t('panel_settings.ps_basic_desc') }}</p>
                             </div>
                         </div>
 
                         <div class="ps-card">
                             <div class="ps-card-head">
-                                <h6 class="ps-card-title"><i class="fa-solid fa-network-wired"></i>网络与服务配置</h6>
-                                <p class="ps-card-desc">面板对外服务的网络接口、端口及控制台信息展示偏好</p>
+                                <h6 class="ps-card-title"><i class="fa-solid fa-network-wired"></i>{{ $t('panel_settings.ps_network_title') }}</h6>
+                                <p class="ps-card-desc">{{ $t('panel_settings.ps_network_desc') }}</p>
                             </div>
                             <div class="ps-card-body">
                                 <div class="ps-grid">
@@ -95,7 +95,7 @@ export default {
                                     <div class="ps-field">
                                         <label class="ps-label">{{ $t('panel_settings.console_info_position') }}</label>
                                         <CustomSelect v-model="config.consoleInfoPosition" :options="[{value: 'top', label: $t('panel_settings.pos_top')}, {value: 'sidebar', label: $t('panel_settings.pos_sidebar')}]" />
-                                        <p class="ps-hint">控制实例详情页中性能数据的呈现位置</p>
+                                        <p class="ps-hint">{{ $t('panel_settings.ps_console_pos_hint') }}</p>
                                     </div>
                                 </div>
                             </div>
@@ -103,8 +103,8 @@ export default {
 
                         <div class="ps-card">
                             <div class="ps-card-head">
-                                <h6 class="ps-card-title"><i class="fa-solid fa-language"></i>界面偏好与语言</h6>
-                                <p class="ps-card-desc">个性化设定面板界面的默认系统语言与明暗色彩主题</p>
+                                <h6 class="ps-card-title"><i class="fa-solid fa-language"></i>{{ $t('panel_settings.ps_ui_title') }}</h6>
+                                <p class="ps-card-desc">{{ $t('panel_settings.ps_ui_desc') }}</p>
                             </div>
                             <div class="ps-card-body">
                                 <div class="ps-grid">
@@ -122,7 +122,7 @@ export default {
 
                         <div class="ps-card">
                             <div class="ps-card-head">
-                                <h6 class="ps-card-title"><i class="fa-brands fa-github"></i>GitHub 代理加速通道</h6>
+                                <h6 class="ps-card-title"><i class="fa-brands fa-github"></i>{{ $t('panel_settings.ps_github_title') }}</h6>
                                 <p class="ps-card-desc">{{ $t('panel_settings.github_proxy_desc') }}</p>
                             </div>
                             <div class="ps-card-body">
@@ -140,7 +140,7 @@ export default {
                                             <span v-if="p.tag" class="ps-chip-tag">{{ p.tag }}</span>
                                         </button>
                                     </div>
-                                    <p class="ps-hint">支持填入自定义反代地址，以 https:// 开头</p>
+                                    <p class="ps-hint">{{ $t('panel_settings.ps_github_hint') }}</p>
                                 </div>
                             </div>
                         </div>
@@ -152,14 +152,14 @@ export default {
                             <span class="ps-panel-icon tone-red"><i class="fa-solid fa-shield-halved"></i></span>
                             <div class="ps-panel-head-text">
                                 <h4>{{ $t('panel_settings.security') }}</h4>
-                                <p>增强控制台防御，配置两步身份验证 (2FA / TOTP) 及会话生命周期</p>
+                                <p>{{ $t('panel_settings.ps_security_desc') }}</p>
                             </div>
                         </div>
 
                         <div class="ps-card">
                             <div class="ps-card-head">
-                                <h6 class="ps-card-title"><i class="fa-solid fa-mobile-screen-button txt-green"></i>两步验证 (2FA / TOTP)</h6>
-                                <p class="ps-card-desc">为管理员登录启用动态验证码二次验证，降低暴力破解风险</p>
+                                <h6 class="ps-card-title"><i class="fa-solid fa-mobile-screen-button txt-green"></i>{{ $t('panel_settings.ps_2fa_title') }}</h6>
+                                <p class="ps-card-desc">{{ $t('panel_settings.ps_2fa_desc') }}</p>
                             </div>
                             <div class="ps-card-body">
                                 <div class="ps-status-box">
@@ -167,12 +167,12 @@ export default {
                                         <span class="ps-status-icon" :class="{ on: config.secret }"><i class="fa-solid fa-shield-halved"></i></span>
                                         <div class="ps-status-text">
                                             <div class="ps-status-title-row">
-                                                <span>双重认证状态</span>
-                                                <span v-if="config.secret" class="ps-badge ok">已保护</span>
-                                                <span v-else class="ps-badge off">未启用</span>
+                                                <span>{{ $t('panel_settings.ps_2fa_status') }}</span>
+                                                <span v-if="config.secret" class="ps-badge ok">{{ $t('panel_settings.ps_protected') }}</span>
+                                                <span v-else class="ps-badge off">{{ $t('panel_settings.ps_not_enabled') }}</span>
                                             </div>
                                             <p class="ps-status-desc">
-                                                {{ config.secret ? '管理员已绑定 2FA 认证器（密钥已隐藏并受保护）' : '尚未绑定认证器应用，推荐使用 Google Authenticator 或 Microsoft Authenticator' }}
+                                                {{ config.secret ? $t('panel_settings.ps_2fa_bound') : $t('panel_settings.ps_2fa_unbound') }}
                                             </p>
                                         </div>
                                     </div>
@@ -192,8 +192,8 @@ export default {
 
                         <div class="ps-card">
                             <div class="ps-card-head">
-                                <h6 class="ps-card-title"><i class="fa-solid fa-stopwatch txt-amber"></i>会话安全与有效期</h6>
-                                <p class="ps-card-desc">配置登录凭证在客户端的有效期，超时后需要重新输入凭证登录</p>
+                                <h6 class="ps-card-title"><i class="fa-solid fa-stopwatch txt-amber"></i>{{ $t('panel_settings.ps_session_title') }}</h6>
+                                <p class="ps-card-desc">{{ $t('panel_settings.ps_session_desc') }}</p>
                             </div>
                             <div class="ps-card-body">
                                 <div class="ps-grid">
@@ -202,9 +202,9 @@ export default {
                                         <div class="input-group">
                                             <span class="input-group-text ps-addon"><i class="fa-solid fa-clock"></i></span>
                                             <input type="number" class="form-control" v-model.number="config.sessionTimeout" min="1" max="365">
-                                            <span class="input-group-text">天 (Days)</span>
+                                            <span class="input-group-text">{{ $t('panel_settings.ps_days') }}</span>
                                         </div>
-                                        <p class="ps-hint">建议设置为 7 到 30 天，兼顾安全性与免密便利</p>
+                                        <p class="ps-hint">{{ $t('panel_settings.ps_session_hint') }}</p>
                                     </div>
                                 </div>
                             </div>
@@ -217,14 +217,14 @@ export default {
                             <span class="ps-panel-icon tone-indigo"><i class="fa-solid fa-user-gear"></i></span>
                             <div class="ps-panel-head-text">
                                 <h4>{{ $t('panel_settings.account_mgmt') }}</h4>
-                                <p>管理面板超级管理员账户档案、修改登录用户名及安全访问密码</p>
+                                <p>{{ $t('panel_settings.ps_account_desc') }}</p>
                             </div>
                         </div>
 
                         <div class="ps-card">
                             <div class="ps-card-head">
-                                <h6 class="ps-card-title"><i class="fa-solid fa-id-badge"></i>管理员身份</h6>
-                                <p class="ps-card-desc">当前面板最高特权管理员账户信息</p>
+                                <h6 class="ps-card-title"><i class="fa-solid fa-id-badge"></i>{{ $t('panel_settings.ps_admin_identity') }}</h6>
+                                <p class="ps-card-desc">{{ $t('panel_settings.ps_admin_identity_desc') }}</p>
                             </div>
                             <div class="ps-card-body">
                                 <div class="ps-profile">
@@ -232,27 +232,27 @@ export default {
                                     <div class="ps-profile-info">
                                         <div class="ps-profile-name">
                                             <span>{{ accountForm.username || 'Admin' }}</span>
-                                            <span class="ps-role"><i class="fa-solid fa-crown"></i>超级管理员</span>
-                                            <span class="ps-badge ok">全部特权</span>
+                                            <span class="ps-role"><i class="fa-solid fa-crown"></i>{{ $t('panel_settings.ps_super_admin') }}</span>
+                                            <span class="ps-badge ok">{{ $t('panel_settings.ps_all_privileges') }}</span>
                                         </div>
-                                        <p class="ps-profile-desc">拥有系统环境、网络监听、游戏实例生命周期及用户授权的完全管理权限</p>
+                                        <p class="ps-profile-desc">{{ $t('panel_settings.ps_admin_perm_desc') }}</p>
                                     </div>
                                 </div>
                                 <div class="ps-field ps-field-narrow">
                                     <label class="ps-label">{{ $t('panel_settings.admin_user') }}</label>
                                     <div class="input-group">
                                         <span class="input-group-text ps-addon"><i class="fa-solid fa-at"></i></span>
-                                        <input type="text" class="form-control" v-model="accountForm.username" placeholder="请输入管理员用户名" autocomplete="username">
+                                        <input type="text" class="form-control" v-model="accountForm.username" :placeholder="$t('panel_settings.ps_admin_user_placeholder')" autocomplete="username">
                                     </div>
-                                    <p class="ps-hint">此用户名作为面板登录的超级管理员唯一账号</p>
+                                    <p class="ps-hint">{{ $t('panel_settings.ps_admin_user_hint') }}</p>
                                 </div>
                             </div>
                         </div>
 
                         <div class="ps-card">
                             <div class="ps-card-head">
-                                <h6 class="ps-card-title"><i class="fa-solid fa-key txt-amber"></i>修改登录密码</h6>
-                                <p class="ps-card-desc">仅修改用户名时可将新密码留空；修改密码需验证当前密码</p>
+                                <h6 class="ps-card-title"><i class="fa-solid fa-key txt-amber"></i>{{ $t('panel_settings.ps_change_pass') }}</h6>
+                                <p class="ps-card-desc">{{ $t('panel_settings.ps_change_pass_desc') }}</p>
                             </div>
                             <div class="ps-card-body">
                                 <div class="ps-grid">
@@ -260,34 +260,34 @@ export default {
                                         <label class="ps-label">{{ $t('panel_settings.current_pass') }}</label>
                                         <div class="input-group">
                                             <span class="input-group-text ps-addon"><i class="fa-solid fa-lock"></i></span>
-                                            <input :type="showPass.current ? 'text' : 'password'" class="form-control" v-model="accountForm.currentPassword" placeholder="输入当前正在使用的管理员密码" autocomplete="current-password">
-                                            <button type="button" class="btn btn-outline-secondary ps-eye-btn" @click="showPass.current = !showPass.current" :aria-label="showPass.current ? '隐藏密码' : '显示密码'">
+                                            <input :type="showPass.current ? 'text' : 'password'" class="form-control" v-model="accountForm.currentPassword" :placeholder="$t('panel_settings.ps_current_pass_placeholder')" autocomplete="current-password">
+                                            <button type="button" class="btn btn-outline-secondary ps-eye-btn" @click="showPass.current = !showPass.current" :aria-label="showPass.current ? $t('panel_settings.ps_hide_pass') : $t('panel_settings.ps_show_pass')">
                                                 <i class="fa-solid" :class="showPass.current ? 'fa-eye-slash' : 'fa-eye'"></i>
                                             </button>
                                         </div>
-                                        <p class="ps-hint">任何账号信息变更均需验证当前密码，以确保账户安全</p>
+                                        <p class="ps-hint">{{ $t('panel_settings.ps_current_pass_hint') }}</p>
                                     </div>
                                     <div class="ps-field">
                                         <label class="ps-label">{{ $t('panel_settings.new_pass') }}</label>
                                         <div class="input-group">
                                             <span class="input-group-text ps-addon"><i class="fa-solid fa-shield-halved"></i></span>
-                                            <input :type="showPass.next ? 'text' : 'password'" class="form-control" v-model="accountForm.newPassword" placeholder="留空表示不修改密码" autocomplete="new-password">
-                                            <button type="button" class="btn btn-outline-secondary ps-eye-btn" @click="showPass.next = !showPass.next" :aria-label="showPass.next ? '隐藏密码' : '显示密码'">
+                                            <input :type="showPass.next ? 'text' : 'password'" class="form-control" v-model="accountForm.newPassword" :placeholder="$t('panel_settings.ps_new_pass_placeholder')" autocomplete="new-password">
+                                            <button type="button" class="btn btn-outline-secondary ps-eye-btn" @click="showPass.next = !showPass.next" :aria-label="showPass.next ? $t('panel_settings.ps_hide_pass') : $t('panel_settings.ps_show_pass')">
                                                 <i class="fa-solid" :class="showPass.next ? 'fa-eye-slash' : 'fa-eye'"></i>
                                             </button>
                                         </div>
-                                        <p class="ps-hint">若修改，长度不能少于 6 位字符</p>
+                                        <p class="ps-hint">{{ $t('panel_settings.ps_new_pass_hint') }}</p>
                                     </div>
                                     <div class="ps-field">
                                         <label class="ps-label">{{ $t('panel_settings.confirm_new_pass') }}</label>
                                         <div class="input-group">
                                             <span class="input-group-text ps-addon"><i class="fa-solid fa-check"></i></span>
-                                            <input :type="showPass.confirm ? 'text' : 'password'" class="form-control" v-model="accountForm.confirmNewPassword" placeholder="再次输入新密码以确认" autocomplete="new-password">
-                                            <button type="button" class="btn btn-outline-secondary ps-eye-btn" @click="showPass.confirm = !showPass.confirm" :aria-label="showPass.confirm ? '隐藏密码' : '显示密码'">
+                                            <input :type="showPass.confirm ? 'text' : 'password'" class="form-control" v-model="accountForm.confirmNewPassword" :placeholder="$t('panel_settings.ps_confirm_pass_placeholder')" autocomplete="new-password">
+                                            <button type="button" class="btn btn-outline-secondary ps-eye-btn" @click="showPass.confirm = !showPass.confirm" :aria-label="showPass.confirm ? $t('panel_settings.ps_hide_pass') : $t('panel_settings.ps_show_pass')">
                                                 <i class="fa-solid" :class="showPass.confirm ? 'fa-eye-slash' : 'fa-eye'"></i>
                                             </button>
                                         </div>
-                                        <p class="ps-hint">需与上方新密码输入完全一致</p>
+                                        <p class="ps-hint">{{ $t('panel_settings.ps_confirm_pass_hint') }}</p>
                                     </div>
                                 </div>
                             </div>
@@ -295,7 +295,7 @@ export default {
                                 <button type="button" class="btn btn-primary ps-action-btn ps-action-primary" @click="updateAccount" :disabled="updatingAccount">
                                     <span v-if="updatingAccount" class="spinner-border spinner-border-sm"></span>
                                     <i v-else class="fa-solid fa-user-check"></i>
-                                    <span>保存账号与密码变更</span>
+                                    <span>{{ $t('panel_settings.ps_save_account') }}</span>
                                 </button>
                             </div>
                         </div>
@@ -306,21 +306,21 @@ export default {
                         <div class="ps-panel-head">
                             <span class="ps-panel-icon tone-cyan"><i class="fa-solid fa-link"></i></span>
                             <div class="ps-panel-head-text">
-                                <h4>集成与回调</h4>
-                                <p>配置外部 Webhook 事件通知端点及 OpenAI 兼容的智能 AI 辅助服务</p>
+                                <h4>{{ $t('panel_settings.integrations') || $t('panel_settings.ps_integrations') }}</h4>
+                                <p>{{ $t('panel_settings.ps_integrations_desc') }}</p>
                             </div>
                         </div>
 
                         <div class="ps-card">
                             <div class="ps-card-head">
-                                <h6 class="ps-card-title"><i class="fa-solid fa-envelope-open-text txt-amber"></i>事件回调通知 (Webhook)</h6>
-                                <p class="ps-card-desc">当服务器启动、停止、崩溃或有玩家进出游戏时，面板会向这些 URL 发送 POST 事件通知</p>
+                                <h6 class="ps-card-title"><i class="fa-solid fa-envelope-open-text txt-amber"></i>{{ $t('panel_settings.ps_webhook_title') }}</h6>
+                                <p class="ps-card-desc">{{ $t('panel_settings.ps_webhook_desc') }}</p>
                             </div>
                             <div class="ps-card-body">
                                 <div class="ps-field">
                                     <label class="ps-label">{{ $t('panel_settings.webhook_urls') || 'Webhook 接收端点 (每行一个)' }}</label>
                                     <textarea class="form-control font-monospace" rows="5" v-model="webhookText" placeholder="https://example.com/api/webhook&#10;https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."></textarea>
-                                    <p class="ps-hint">支持多个端点，换行分隔。面板将以标准 JSON 格式投递事件 Payload。</p>
+                                    <p class="ps-hint">{{ $t('panel_settings.ps_webhook_hint') }}</p>
                                 </div>
                             </div>
                         </div>
@@ -328,24 +328,24 @@ export default {
                         <div class="ps-card">
                             <div class="ps-card-head">
                                 <h6 class="ps-card-title"><i class="fa-solid fa-robot txt-cyan"></i>{{ $t('panel_settings.ai_settings') }}</h6>
-                                <p class="ps-card-desc">接入大语言模型，用于智能日志排错、游戏崩溃诊断与服主配置建议</p>
+                                <p class="ps-card-desc">{{ $t('panel_settings.ps_ai_desc') }}</p>
                             </div>
                             <div class="ps-card-body">
                                 <div class="ps-grid">
                                     <div class="ps-field">
                                         <label class="ps-label">{{ $t('panel_settings.ai_endpoint') }}</label>
                                         <input type="text" class="form-control" v-model="config.aiEndpoint" :placeholder="$t('panel_settings.ai_endpoint_desc')">
-                                        <p class="ps-hint">例如 https://api.openai.com/v1</p>
+                                        <p class="ps-hint">{{ $t('panel_settings.ps_ai_endpoint_hint') }}</p>
                                     </div>
                                     <div class="ps-field">
                                         <label class="ps-label">{{ $t('panel_settings.ai_model') }}</label>
                                         <input type="text" class="form-control" v-model="config.aiModel" :placeholder="$t('panel_settings.ai_model_placeholder')">
-                                        <p class="ps-hint">例如 gpt-4o-mini 或 deepseek-chat</p>
+                                        <p class="ps-hint">{{ $t('panel_settings.ps_ai_model_hint') }}</p>
                                     </div>
                                     <div class="ps-field span-2">
                                         <label class="ps-label">{{ $t('panel_settings.ai_key') }}</label>
                                         <input type="password" class="form-control" v-model="config.aiKey" :placeholder="$t('panel_settings.ai_key_desc')" autocomplete="off">
-                                        <p class="ps-hint">如果接口为本地模型或无需 Key 可留空</p>
+                                        <p class="ps-hint">{{ $t('panel_settings.ps_ai_key_hint') }}</p>
                                     </div>
                                 </div>
                             </div>
@@ -365,7 +365,7 @@ export default {
                             <span class="ps-panel-icon tone-pink"><i class="fa-solid fa-palette"></i></span>
                             <div class="ps-panel-head-text">
                                 <h4>{{ $t('panel_settings.appearance') }}</h4>
-                                <p>自定义面板品牌 Logo、登录与主界面背景图及各模块透明度</p>
+                                <p>{{ $t('panel_settings.ps_appearance_desc') }}</p>
                             </div>
                         </div>
 
@@ -395,7 +395,7 @@ export default {
                                                         <button type="button" class="btn btn-sm btn-outline-primary" @click="triggerLogoUpload">
                                                             <i class="fa-solid fa-upload"></i>{{ $t('panel_settings.upload') }}
                                                         </button>
-                                                        <button v-if="appearance.logoPreview" type="button" class="btn btn-sm btn-outline-danger" @click="removeLogo" title="移除 Logo">
+                                                        <button v-if="appearance.logoPreview" type="button" class="btn btn-sm btn-outline-danger" @click="removeLogo" :title="$t('panel_settings.ps_remove_logo')">
                                                             <i class="fa-solid fa-trash"></i>
                                                         </button>
                                                     </div>
@@ -415,7 +415,7 @@ export default {
                                                         <button type="button" class="btn btn-sm btn-outline-primary" @click="triggerBgUpload">
                                                             <i class="fa-solid fa-upload"></i>{{ $t('panel_settings.upload') }}
                                                         </button>
-                                                        <button v-if="appearance.bgPreview" type="button" class="btn btn-sm btn-outline-danger" @click="removeBackground" title="移除背景">
+                                                        <button v-if="appearance.bgPreview" type="button" class="btn btn-sm btn-outline-danger" @click="removeBackground" :title="$t('panel_settings.ps_remove_bg')">
                                                             <i class="fa-solid fa-trash"></i>
                                                         </button>
                                                     </div>
@@ -432,7 +432,7 @@ export default {
                                                     <span class="ps-slider-val">{{ Math.round(appearance.loginOpacity * 100) }}%</span>
                                                 </div>
                                                 <input type="range" class="form-range" v-model.number="appearance.loginOpacity" min="0.3" max="1" step="0.05">
-                                                <p class="ps-hint">调整登录卡片在背景图上的透明度，数值越低越透明</p>
+                                                <p class="ps-hint">{{ $t('panel_settings.ps_login_opacity_hint') }}</p>
                                             </div>
                                         </template>
 
@@ -443,7 +443,7 @@ export default {
                                                     <span class="ps-slider-val">{{ Math.round(appearance.instanceOpacity * 100) }}%</span>
                                                 </div>
                                                 <input type="range" class="form-range" v-model.number="appearance.instanceOpacity" min="0.3" max="1" step="0.05">
-                                                <p class="ps-hint">调整实例列表页整体模块的不透明度</p>
+                                                <p class="ps-hint">{{ $t('panel_settings.ps_instance_opacity_hint') }}</p>
                                             </div>
                                         </template>
 
@@ -575,19 +575,19 @@ export default {
                         <div class="ps-panel-head">
                             <span class="ps-panel-icon tone-green"><i class="fa-solid fa-users-gear"></i></span>
                             <div class="ps-panel-head-text">
-                                <h4>子账号管理</h4>
-                                <p>为运维团队或助手分配受限权限的子管理账号</p>
+                                <h4>{{ $t('panel_settings.ps_subaccounts') }}</h4>
+                                <p>{{ $t('panel_settings.ps_subaccounts_desc') }}</p>
                             </div>
                             <div class="ps-panel-head-actions">
                                 <button type="button" class="btn btn-primary btn-sm ps-action-btn ps-action-primary" @click="openCreateUserModal">
-                                    <i class="fa-solid fa-user-plus"></i><span>新建子账号</span>
+                                    <i class="fa-solid fa-user-plus"></i><span>{{ $t('panel_settings.ps_new_subaccount') }}</span>
                                 </button>
                             </div>
                         </div>
 
                         <div v-if="users.length === 0" class="ps-empty">
                             <i class="fa-solid fa-users"></i>
-                            <p class="mb-0">暂无子账号，点击上方按钮创建一个吧</p>
+                            <p class="mb-0">{{ $t('panel_settings.ps_no_subaccounts') }}</p>
                         </div>
 
                         <div v-else class="ps-user-grid">
@@ -597,25 +597,25 @@ export default {
                                     <div class="ps-user-meta">
                                         <div class="ps-user-name" :title="user.username">{{ user.username }}</div>
                                         <div class="ps-user-badges">
-                                            <span class="ps-badge off">子账号</span>
-                                            <span v-if="user.has2FA" class="ps-badge ok"><i class="fa-solid fa-shield-halved"></i>2FA 已绑定</span>
-                                            <span v-else class="ps-badge warn">2FA 未启用</span>
+                                            <span class="ps-badge off">{{ $t('panel_settings.ps_subaccount_badge') }}</span>
+                                            <span v-if="user.has2FA" class="ps-badge ok"><i class="fa-solid fa-shield-halved"></i>{{ $t('panel_settings.ps_2fa_bound_badge') }}</span>
+                                            <span v-else class="ps-badge warn">{{ $t('panel_settings.ps_2fa_off_badge') }}</span>
                                         </div>
                                     </div>
                                 </div>
                                 <div>
-                                    <div class="ps-user-perms-label">拥有权限</div>
+                                    <div class="ps-user-perms-label">{{ $t('panel_settings.ps_permissions_label') }}</div>
                                     <div v-if="user.permissions.length" class="ps-perm-chips">
                                         <span v-for="p in user.permissions" :key="p" class="ps-perm-chip" :title="permissionOptions[p] || p">{{ translatePermission(p) }}</span>
                                     </div>
-                                    <div v-else class="ps-no-perms">无任何权限</div>
+                                    <div v-else class="ps-no-perms">{{ $t('panel_settings.ps_no_perms') }}</div>
                                 </div>
                                 <div class="ps-user-actions">
                                     <button type="button" class="btn btn-outline-primary" @click="openEditUserModal(user)">
-                                        <i class="fa-solid fa-pen-to-square"></i><span>编辑</span>
+                                        <i class="fa-solid fa-pen-to-square"></i><span>{{ $t('common.edit') }}</span>
                                     </button>
                                     <button type="button" class="btn btn-outline-danger" @click="deleteUser(user.username)">
-                                        <i class="fa-solid fa-trash-can"></i><span>删除</span>
+                                        <i class="fa-solid fa-trash-can"></i><span>{{ $t('common.delete') }}</span>
                                     </button>
                                 </div>
                             </div>
@@ -634,22 +634,22 @@ export default {
                         <div class="modal-header">
                             <h5 class="modal-title">
                                 <i class="fa-solid me-2" :class="isEditingUser ? 'fa-user-gear' : 'fa-user-plus'"></i>
-                                {{ isEditingUser ? '编辑子账号' : '新建子账号' }}
+                                {{ isEditingUser ? $t('panel_settings.ps_edit_subaccount') : $t('panel_settings.ps_new_subaccount') }}
                             </h5>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body">
                             <form @submit.prevent="saveUser">
                                 <div class="mb-3">
-                                    <label class="ps-label">用户名</label>
-                                    <input type="text" class="form-control" v-model="userForm.username" :disabled="isEditingUser" required placeholder="请输入用户名" autocomplete="off">
+                                    <label class="ps-label">{{ $t('panel_settings.ps_username') }}</label>
+                                    <input type="text" class="form-control" v-model="userForm.username" :disabled="isEditingUser" required :placeholder="$t('panel_settings.ps_username_placeholder')" autocomplete="off">
                                 </div>
                                 <div class="mb-3">
-                                    <label class="ps-label">密码 {{ isEditingUser ? '（留空表示不修改）' : '' }}</label>
-                                    <input type="password" class="form-control" v-model="userForm.password" :required="!isEditingUser" placeholder="请输入密码" autocomplete="new-password">
+                                    <label class="ps-label">{{ $t('panel_settings.ps_password') }} {{ isEditingUser ? $t('panel_settings.ps_leave_blank_pass') : '' }}</label>
+                                    <input type="password" class="form-control" v-model="userForm.password" :required="!isEditingUser" :placeholder="$t('panel_settings.ps_password_placeholder')" autocomplete="new-password">
                                 </div>
                                 <div class="mb-3">
-                                    <label class="ps-label">权限配置</label>
+                                    <label class="ps-label">{{ $t('panel_settings.ps_permission_config') }}</label>
                                     <div class="ps-perm-grid">
                                         <div v-for="(label, value) in permissionOptions" :key="value" class="ps-perm-option">
                                             <input class="form-check-input" type="checkbox" :id="'perm_' + value" :value="value" v-model="userForm.permissions">
@@ -660,24 +660,24 @@ export default {
                                 <div class="mb-4">
                                     <div class="ps-switch-row">
                                         <div>
-                                            <div class="ps-switch-title">开启 2FA 双重认证</div>
-                                            <p class="ps-hint mb-0">为子账号绑定独立的认证器应用</p>
+                                            <div class="ps-switch-title">{{ $t('panel_settings.ps_enable_2fa') }}</div>
+                                            <p class="ps-hint mb-0">{{ $t('panel_settings.ps_enable_2fa_hint') }}</p>
                                         </div>
                                         <div class="form-check form-switch m-0">
                                             <input class="form-check-input" type="checkbox" role="switch" id="enable2FASwitch" v-model="userForm.enable2FA" @change="handle2FAToggle">
                                         </div>
                                     </div>
                                     <div v-if="userForm.enable2FA && userForm.tempQR" class="ps-qr-box">
-                                        <p class="ps-hint mb-2">使用 Google Authenticator 等应用扫描二维码绑定 2FA：</p>
+                                        <p class="ps-hint mb-2">{{ $t('panel_settings.ps_scan_qr_hint') }}</p>
                                         <img :src="userForm.tempQR" class="border rounded-3 bg-white p-2 mb-2" style="width:150px;height:150px;">
-                                        <div class="small fw-semibold text-secondary user-select-all">密钥: {{ userForm.tempSecret }}</div>
+                                        <div class="small fw-semibold text-secondary user-select-all">{{ $t('panel_settings.ps_secret_label') }} {{ userForm.tempSecret }}</div>
                                     </div>
                                 </div>
                                 <div class="d-flex gap-2 justify-content-end">
-                                    <button type="button" class="btn btn-outline-secondary px-4" data-bs-dismiss="modal">取消</button>
+                                    <button type="button" class="btn btn-outline-secondary px-4" data-bs-dismiss="modal">{{ $t('common.cancel') }}</button>
                                     <button type="submit" class="btn btn-primary px-4" :disabled="savingUser">
                                         <span v-if="savingUser" class="spinner-border spinner-border-sm me-1"></span>
-                                        <span>保存</span>
+                                        <span>{{ $t('common.save') }}</span>
                                     </button>
                                 </div>
                             </form>
@@ -765,7 +765,7 @@ export default {
                 { id: 'appearance', label: $t('panel_settings.appearance') || '个性化外观', icon: 'fa-palette' }
             ];
             if (!store.auth.isSubAccount) {
-                tabs.push({ id: 'subaccounts', label: '子账号管理', icon: 'fa-users-gear' });
+                tabs.push({ id: 'subaccounts', label: $t('panel_settings.ps_subaccounts'), icon: 'fa-users-gear' });
             }
             return tabs;
         });
@@ -781,13 +781,13 @@ export default {
         };
 
         const githubProxyPresets = [
-            { url: '', label: '不使用代理', tag: '直连' },
-            { url: 'https://hk.gh-proxy.org', label: 'hk.gh-proxy.org', tag: '香港' },
-            { url: 'https://ghfast.top', label: 'ghfast.top', tag: '推荐' },
-            { url: 'https://ghproxy.net', label: 'ghproxy.net', tag: '稳定' },
-            { url: 'https://gh.ddlc.top', label: 'gh.ddlc.top', tag: '边缘' },
-            { url: 'https://hub.gitmirror.com', label: 'hub.gitmirror.com', tag: '加速' },
-            { url: 'https://mirror.ghproxy.com', label: 'mirror.ghproxy.com', tag: '经典' }
+            { url: '', label: $t('panel_settings.ps_no_proxy'), tag: $t('panel_settings.ps_tag_direct') },
+            { url: 'https://hk.gh-proxy.org', label: 'hk.gh-proxy.org', tag: $t('panel_settings.ps_tag_hk') },
+            { url: 'https://ghfast.top', label: 'ghfast.top', tag: $t('panel_settings.ps_tag_recommend') },
+            { url: 'https://ghproxy.net', label: 'ghproxy.net', tag: $t('panel_settings.ps_tag_stable') },
+            { url: 'https://gh.ddlc.top', label: 'gh.ddlc.top', tag: $t('panel_settings.ps_tag_edge') },
+            { url: 'https://hub.gitmirror.com', label: 'hub.gitmirror.com', tag: $t('panel_settings.ps_tag_accelerate') },
+            { url: 'https://mirror.ghproxy.com', label: 'mirror.ghproxy.com', tag: $t('panel_settings.ps_tag_classic') }
         ];
 
         const triggerLogoUpload = () => logoInput.value.click();
@@ -1123,19 +1123,25 @@ export default {
             tempQR: ''
         });
 
-        const permissionOptions = {
-            'instance.control': '实例控制 (启动/停止/执行命令)',
-            'instance.properties': '修改配置 (server.properties/图标)',
-            'instance.files': '文件管理 (读写/上传/下载文件)',
-            'instance.mods': 'Mod/插件安装 (搜索/下载/启用/禁用)',
-            'instance.players': '玩家管理 (白名单/Ban/查看背包)',
-            'instance.backups': '备份管理 (创建/回档/删除备份)',
-            'panel.settings': '面板设置 (修改系统设置/主管理员信息)',
-            'panel.plugins': '插件系统 (管理面板功能扩展插件)'
+        const permissionKeys = {
+            'instance.control': 'panel_settings.ps_perm_instance_control',
+            'instance.properties': 'panel_settings.ps_perm_instance_properties',
+            'instance.files': 'panel_settings.ps_perm_instance_files',
+            'instance.mods': 'panel_settings.ps_perm_instance_mods',
+            'instance.players': 'panel_settings.ps_perm_instance_players',
+            'instance.backups': 'panel_settings.ps_perm_instance_backups',
+            'panel.settings': 'panel_settings.ps_perm_panel_settings',
+            'panel.plugins': 'panel_settings.ps_perm_panel_plugins'
         };
+        const permissionOptions = computed(() => {
+            const options = {};
+            for (const [perm, key] of Object.entries(permissionKeys)) options[perm] = $t(key);
+            return options;
+        });
 
         const translatePermission = (perm) => {
-            return permissionOptions[perm] ? permissionOptions[perm].split(' ')[0] : perm;
+            const key = permissionKeys[perm];
+            return key ? $t(key).split(' (')[0] : perm;
         };
 
         const loadUsers = async () => {

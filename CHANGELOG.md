@@ -1,5 +1,202 @@
 # 4YPanel 更新日志
 
+## [2.6.9] - 2026-12-23
+
+- **实例控制台支持命令历史（类似 Linux 终端）**：
+  - 在实例详情页底部控制台命令输入框支持 `↑` / `↓` 翻阅历史命令（同时兼容 `Ctrl+P` / `Ctrl+N`），到达末尾可回到当前输入草稿；
+  - 命令历史按实例独立保存到浏览器 `localStorage`（每实例最多保留 200 条，连续重复命令自动去重），刷新页面或重启面板后仍可继续翻阅；
+  - 通过输入框发送的命令、快捷指令和参数化指令助手执行的命令均会记录到历史。
+
+- **其余插件 26.x / 新版兼容性巡检与补强**：
+  - `plugin-loader.js` 在分发日志给插件 `onLog` 处理器前统一移除行尾换行符，避免其他插件未来使用 `...$` 正则解析 Minecraft 控制台输出时再次因 `\n` 失效；
+  - 资源下载插件（mc-panel-plugin-modrinth）：默认游戏版本列表补入 `26.4.1`，并自动将当前实例的实际 Minecraft 版本（含未来新版本）插入版本筛选列表避免筛选项缺失；补充 Folia 核心类型识别；兼容扫描 `paper-plugin.yml` / `bungee.yml` 描述文件；数据包目标目录读取 `level-name` 时增加 `..` 路径校验；
+  - 地图插件离线玩家档案补充小写 `dimension` 字段兼容；
+  - 备份类插件（地图备份 / 高级备份 / 全局备份）确认采用整世界目录与 `level-name` 归档，26.x 嵌套维度目录可整体备份/还原；EasyAuth、语音聊天、FRP、系统状态、API 测试插件未依赖 MC 命令/日志格式，无同类兼容问题。
+
+- **修复服务器地图玩家位置不自动更新（需手动刷新页面）**：
+  - 根因：Minecraft 控制台输出 `data get entity` 实时位置回包时末尾带换行符，且可能多行合并在一个 stdout 数据块中；地图插件日志处理器使用 `... has the following entity data: ...$` 整块匹配，因末尾 `\n` 导致匹配失败，位置/血量/饥饿缓存从未刷新，页面刷新只是重新读取旧缓存/离线档案；
+  - 地图插件日志回包解析改为逐行 `split(/\r?\n/)` 并 `trim()`，同时支持单个数据块内多行回包解析；
+  - 当在线玩家集合为空（如面板刚重启而服务器已在运行）时，地图插件每 15 秒发送一次 `/list` 自动校准在线玩家，避免位置轮询因拿不到在线名单而停止；
+  - `/players` 主接口与公开接口返回 `Cache-Control: no-store`，前端轮询增加 `_t` 时间戳防缓存，并改用接口返回的 `online` 字段判断在线标记、每次轮询同步在线玩家名单；
+  - 使用真实 26.4.1 服务端回包格式（含 `System chat:` 前缀、`Pos/Health/Dimension/foodLevel` 类型、行尾换行与多行合并块）完成模拟验证，连续多轮位置坐标可自动更新。
+
+- **面板全局备份支持选择性恢复**：
+  - 新增 `GET /api/panel/backups/contents`：列出备份包中可恢复的面板数据项（`data/*`）、Java 环境（`data/java/<id>`）与 Minecraft 实例（`instances/<id>`）；
+  - `POST /api/panel/backups/restore` 支持 `selection` 参数按项选择性恢复，并校验所选内容确实存在于备份中；未传 `selection` 时保持原有整包回档行为兼容旧客户端；
+  - 回档弹窗改为内容勾选面板（默认全选，可取消任意项）；导入备份文件时会自动解析压缩包内容并生成内容清单元数据，导入后可直接打开选择性恢复面板；
+  - 选择性恢复会逐项干净替换所选数据/Java 环境/实例目录（实例恢复保留当前已有的 `backups/` 与 `panel.log`），未选中的配置、Java 与实例保持现状；回档前仍安全停止所有运行中实例，完成后面板自动重启。
+
+- **MC 26.x / 旧版实例兼容补全（进程与文件交互）**：
+  - `mc-compat.js` 补充完整的 26.x 现代 gamerule ↔ 旧版 camelCase 双向映射（包括 `block_explosion_drop_decay`、`tnt_explodes`、`pvp` 等之前反向缺失的规则），并处理 `fire_spread_radius_around_player` ↔ 旧版 `doFireTick` 的数值/布尔语义转换以及 `disableElytraMovementCheck` 等反向语义规则；
+  - 26.4 新版 `/time` 输出（`Clock ... is at N tick(s)`、`Set ... to N tick(s)`、`Set ... to time marker ...`）归一化为旧版 `The time is N` / `Set the time to N`，26.x gamerule 日志规则名也映射回旧版 camelCase，旧卷轴与插件正则可直接匹配；
+  - 新增按 Minecraft 版本判断所需 Java（26.x→Java 25、1.20.5+→Java 21、1.17+→Java 17、更早→Java 8）：安装/切换核心时自动选择已安装的兼容 Java；启动前预检当前 Java，版本不足时自动切换或给出明确错误提示；Forge/NeoForge 的 `run.sh`/`run.bat` 启动时注入 `JAVA_HOME` 与 `PATH`，确保使用面板选择的 Java；实例列表 Java 标签支持 Java 25；
+  - 地图插件兼容 26.x 新版 `region-file-compression=lz4` 与 `none` 区块压缩格式（内置纯 JS LZ4Block 解码器），修复 26.x 区块 NBT 小写 `status` 字段未被读取导致未生成区块被误渲染的问题，并修复表面高度查询缺少 `yPos` 时未按负数 section 计算 `minY=-64` 的高度偏移问题；
+  - `server.properties` 配置管理补充 26.4.1 新增键：`enable-legacy-status`、`allowed-connection-ids`、`status-contact-details`、`key-rotation-period-seconds`。
+
+- **创造模式给予物品列表同步 MC 26.4.1**：
+  - 新增 `scripts/sync_mc_items.js`，可直接读取解包后的原版 jar（`assets/minecraft/items` + `en_us.json` + 对应 `zh_cn.json`）同步全部物品；
+  - `public/js/items.json` 由 1047 条更新为 26.4.1 完整 1686 条物品：补齐缺失物品（铜制工具/武器、铜傀儡、鹦鹉螺铠、苍白橡木、硫磺/朱砂/方解石系列、床/箱子/头颅/旗帜等），移除 13 个旧版本残留的无效方块状态条目并去重，物品 ID 与中英文名称全部对齐 26.4.1；
+  - 新增物品从 26.4.1 材质中自动提取 16x16 图标（含特殊渲染物品：旗帜、床、箱子、头颅、盾牌、装饰陶罐、铜傀儡像等），并补齐 `public/img/items/0.png` 默认兜底图；
+  - 给予物品弹窗的附魔判定补充 `spear`（矛）系列可附魔识别；
+  - 附魔列表同步 26.4.1 全部 43 个附魔（补全 `breach`/`channeling`/`density`/`impaling`/`loyalty`/`lunge`/`multishot`/`piercing`/`quick_charge`/`riptide`/`soul_speed`/`swift_sneak`/`wind_burst`，`sweeping` 更正为 `sweeping_edge`，等级上限取自原版附魔数据）；
+  - 药水效果与状态效果列表同步 26.4.1 全部 41 个状态效果与 48 个药水 ID（补全跳跃、神龟、幸运、冰冻、蓄风、盘丝、渗浆、寄生等药水，以及 `breath_of_the_nautilus`/`freezing`/`infested`/`oozing`/`raid_omen`/`trial_omen`/`weaving`/`wind_charged` 等状态效果）。
+
+- **玩家头像加载修复（玩家管理 / 服务器地图）**：
+  - 修复正版玩家头像偶尔变成默认 Steve、第三方（LittleSkin）玩家头像始终加载不出来的问题；
+  - 服务端 `/api/avatar` 改为先通过 Mojang 官方接口解析真实正版 UUID 再取头像，非正版账号改由 LittleSkin 头像接口获取（不存在明确返回 404，不再被 crafthead / minotar 的 200 默认头像截断短路）；
+  - 前端 `Avatar` 组件与地图插件移除直连第三方默认头像源的误判链路，统一走 `/api/avatar`，并升级头像缓存版本清除旧缓存。
+
+### 🗺️ 服务器地图性能优化与公开只读地图页面
+
+- **地图渲染与加载性能优化（mc-panel-plugin-map v1.4.2）**：
+  - **后端区域渲染优化**：
+    - 缓存每个 section 的方块/群系调色板解析结果，避免对每个方块重复解析 26.x 字符串/对象调色板；
+    - 仅草地类方块按需解析生物群系染色，跳过大量无关的 biome 解码；
+    - 使用紧凑 `Uint8Array` 存储颜色缓冲并缓存方块颜色，减少 26 万级临时数组与 GC 压力；
+    - 每处理 4 个区块主动让出事件循环，避免整张区域同步渲染阻塞面板与其他请求；
+    - 增加 MCA 区域文件内存缓冲缓存（12 个文件）与维度路径短缓存，降低悬停查询群系/点击表面高度时重复读盘；
+    - 玩家离线档案扫描增加 10 秒缓存，减少地图页面 4 秒轮询 `/players` 的磁盘 stat 压力。
+  - **前端视口按需加载**：
+    - 不再一次性加载所有 region 图片，仅加载当前视口及 25% 缓冲范围内的区域；
+    - 图片加载限制并发 4 个，离开视口的图层自动移除以释放浏览器合成层，重新进入命中浏览器缓存；
+    - 切换维度 / 高度切片 / 完整重建时按视口重新排队加载；
+    - 「重置视图」改为自动 `fitBounds` 适配全部已生成区域，初始即可看到完整探索范围；
+    - 渲染请求 URL 增加插件缓存版本参数，升级地图插件后旧图片缓存自动失效。
+
+- **新增公开只读地图页面（需在插件设置中开启）**：
+  - 地图插件设置新增开关：
+    - **开启公开只读地图页面**（默认关闭）：开启后无需登录面板即可访问 `/map`（或 `/api/public/plugins/mc-panel-plugin-map/public/view`）查看服务器地图；
+    - **公开可见实例**（留空=全部实例）：可填写允许公开的实例 ID 或名称（逗号分隔），公开页只展示白名单实例；留空则可在公开页下拉切换面板中的所有实例；
+    - **公开页面显示在线玩家位置**（默认开启）：公开页面仅展示在线玩家名称/坐标/维度，不返回离线档案、背包或 UUID 等信息。
+  - 公开页面为独立只读页面，仅支持浏览、缩放、维度切换、高度切片、查看在线玩家位置与全屏，**不提供传送、游戏模式、给予物品、踢人/封禁、清空背包、共享坐标、重建区块、控制台等任何写操作**。
+  - 公开接口按允许实例解析目标实例，严格校验 region 文件名、维度与实例参数，过滤服务器绝对路径；关闭开关后页面与所有公开 API 立即返回 403；多实例定位追踪按 `instanceId::player` 隔离缓存，避免实例间玩家数据串扰。
+  - 公开页面复用统一的按需加载与渲染优化，并适配移动端；`/map` 快捷入口由地图插件通过新增通用插件接口 `api.registerPublicAlias(aliasPath, targetPath)` 自行注册，面板不再硬编码插件专属路由；
+  - 新增插件接口 `api.registerPublicAlias`（`http.public` 权限）：支持顶层短路径 302 跳转到 `/api/public/plugins/[插件ID][targetPath]` 并保留查询参数，插件卸载/禁用时自动清理，路径冲突时拒绝注册；
+  - 地图插件清单补充 `http.public` 与 `settings` 权限声明，更新 `mc-panel-plugin-map.zip` 与插件商店索引。
+
+- **移动端界面空间优化与服务器配置说明**：
+  - **服务器设置（server.properties）**：
+    - PC 端每条配置的 label 后新增圆形 `i` 信息图标，悬浮/聚焦时显示气泡，包含配置名称、原始 key、详细说明及「修改后需重启服务器生效」提示，覆盖全部已知配置项（中英文说明）；
+    - 移动端表单项改为紧凑的标签/控件横向双列布局，压缩卡片内边距、分组间距与筛选栏，图标卡片及提示文案同步收紧；表单筛选栏与高级设置开关保持单行显示。
+  - **模组管理移动端**：
+    - 搜索框、冲突检测（图标+数量）与上传按钮（仅图标）压缩到同一行，不再让上传按钮独占一行；
+    - 禁用/启用/删除等批量操作按钮仅在选中文件后显示为紧凑的第二行；
+    - 移动端模组卡片列表增加左右/上下内边距，卡片不再紧贴父容器边缘。
+  - **文件管理移动端**：
+    - 移动端隐藏大号页面标题，目录面包屑与搜索按钮合并为单行，搜索框默认折叠为图标按钮，按需展开；
+    - 操作工具栏在移动端隐藏并改为右下角可贴边悬浮球（带选中数量角标），点击后以 4 列图标气泡面板展开工具栏，点击遮罩/操作后自动收起；
+    - 文件列表底部预留悬浮球空间，避免遮挡最后几行文件。
+  - **通用移动端压缩**：降低移动端内容区边距、移动端顶部栏高度和页面标题内边距，释放更多数据展示空间。
+- **插件开发文档更新**：
+  - `PluginDevGuide` 新增 `api.sendCommand`、`api.getOnlinePlayers`、`api.onLog`、`api.registerSettings`、`api.registerPublicAlias` 说明（中英文），补充 `http.public` 与 `settings` 权限要求；
+  - 明确记录 2.6.8 起插件接口行为变化：`api.sendCommand` 自动适配 26.x gamerule/time 命令、`api.onLog` 接收归一化后的日志（移除 System chat/ANSI、转换 Timeline/Gamerule/Test passed 输出）。
+- **插件接口与卷轴接口稳定性/安全加固**：
+  - **插件接口**：
+    - 插件更新/覆盖安装时自动备份并恢复插件 `data/` 目录，避免设置（`api.registerSettings`）与持久化存储（`api.storage`）丢失；
+    - 插件 ZIP 安装/分析前校验 ZIP 条目路径，阻止 Zip Slip 路径穿越；
+    - `api.onLog` 异步回调异常统一捕获并记录到插件错误历史，不再产生 unhandled rejection；
+    - 插件生命周期 `serverStart` 改为在 Minecraft 服务端真正输出 `Done` 就绪后触发，与卷轴引擎保持一致；
+    - `api.instances.withInstance` 严格校验实例是否存在，不再为未知 `instanceId` 自动创建目录；
+    - 新增通用插件接口 `api.registerPublicAlias(aliasPath, targetPath)`（插件 API 版本提升至 `2.1.0`），地图插件通过该接口自行注册 `/map`，面板不再硬编码插件专属路径。
+  - **卷轴接口**：
+    - 卷轴管理 API 改为校验 `instance.properties` 权限（主管理员/拥有该权限的子账号可访问），不再仅校验登录状态；
+    - 全部卷轴 ID 增加合法性校验与路径边界检查，修复代码读写、配置、删除、导出及安装接口的路径穿越风险；
+    - 卷轴上传/远程安装/确认安装增加 Zip Slip 校验、临时目录前缀校验与清单 ID 一致性校验，远程本地下载路径限制在 `docs/` 目录内；
+    - 卷轴事件回调与 `scroll.schedule()` 定时任务统一捕获同步/异步异常并写入卷轴日志，不再产生 unhandled rejection；
+    - 修复 `scroll.sleep()` 定时器句柄未释放导致的内存泄漏；
+    - `scroll.sendTitle()` 改用 `JSON.stringify` 构造标题组件，修复标题包含引号/换行时 JSON 失效；
+    - 卷轴 `onPlayerJoin` / `onPlayerQuit` 事件补充 `raw` 原始日志字段，与 `onChat`/`onDeath` 保持一致；
+    - 插件开发文档补充插件更新保留 `data/` 说明，并同步更新官网开发文档静态内容。
+- **插件/卷轴接口体验与扩展能力增强（P1/P2）**：
+  - **插件设置增强**：
+    - `api.registerSettings(schema)` 注册时校验字段定义（key 唯一、type 合法、select 必须有 options），并按类型校验/转换设置值（`boolean`/`number`/`select`/`text`/`textarea`/`secret`/`password`），数字支持 `min/max`，非法或未知设置项保存返回 `400`；
+    - 设置弹窗支持 `secret` / `password` 字段类型（密码框显示）；
+    - 设置句柄新增 `settings.onChange(handler)`，在面板保存、插件 `set()`、`reset()` 后触发，回调支持异步且异常会被隔离记录；
+    - `settings.get()` 无参数返回副本，避免外部直接修改内部对象。
+  - **插件 API 扩展**：
+    - 新增 `api.getServerVersion(instanceId)`，统一返回实例 Minecraft 版本（未知返回 `null`）；
+    - `api.registerPublicRoutes(..., { rateLimit: { windowMs, max } })` 支持公开路由按 IP 固定窗口限流，超限返回 `429` 与 `Retry-After`；
+    - `registerTask()` 支持 `stopTimeoutMs`，`restart()` 在旧任务无法响应 AbortSignal 时超时强制重启，并在新任务启动后立即返回；新增运行序号防止旧任务完成状态覆盖新任务。
+  - **卷轴 API 扩展**：
+    - 新增 `scroll.scheduleOnce(delayMs, taskFn)` 一次性延迟任务（绑定卷轴生命周期，可取消，异步异常隔离）；
+    - 新增 `scroll.onAdvancement(handler)` 成就/进度事件（支持 26.x 归一化日志与中英文进度广播）；
+    - `scroll.storage` 写入改为临时文件 + rename 原子写入，并新增 `has()`、`keys()`、`getAll()`、`clear()`。
+  - 同步更新 `types/plugin-api.d.ts` 与插件开发文档（设置校验/onChange/secret、公开路由限流、`getServerVersion` 等说明）。
+- **卷轴系统 26.x 兼容与阵亡坐标卷轴修复**：
+  - **修复卷轴未配置时默认值不生效导致事件静默**：`scroll-engine` 加载卷轴时自动将 `configSchema`（兼容对象/数组两种格式）中的默认值合并进 `manifest.config`，并兼容旧配置里布尔值/数字被存成字符串的情况；修复阵亡坐标、定时公告、欢迎卷轴、健康守护等卷轴在未手动打开设置保存时 `scroll.config.*` 为 undefined、导致 `onDeath`/`onJoin` 处理器静默跳过的问题；
+  - **补全 26.x 阵亡事件识别**：扩展死亡讣告匹配，覆盖 `went up in flames`、`went off with a bang`、`died from dehydration`、`left the confines of this world`、`was squished too much`、`was speared by`、`was stung to death`、`was poked to death`、`fell out of the world` 及更多中英文死亡文本，避免 26.x 新死因无法触发 `scroll.onDeath`；
+  - **阵亡坐标私信卷轴升级 v1.0.1**：死亡时立即通过 `data get entity <玩家> Pos/Dimension` 查询真实阵亡坐标与维度（带 900ms 兜底超时），私信内容改为包含精确坐标、维度、死因与回城指引；ActionBar 提示与私信统一使用 `scroll.sendMessage/sendActionBar`（自动适配 26.x SNBT 文本组件）；
+  - **事件/命令兼容复查**：确认 `scroll.onChat`、`scroll.onAdvancement`、`scroll.sendTitle/sendMessage/broadcast/playSound` 在 26.x 下的日志归一化、SNBT 转换与 gamerule/time 命令适配均正常工作；重新打包 `docs/scrolls_shop/death-coords.zip` 并更新 `scrolls.json`。
+- **Minecraft 26.x 新版本兼容补全（2026 年新版本格式与命令变更）**：
+  - **文本组件命令适配（26.1+ / 1.21.5+）**：
+    - 面板 `adaptCommand` 自动将旧版 `tellraw` / `title` / `bossbar` / `team` 中的 JSON 文本组件转换为新版本 SNBT 语法（如 `{"text":"Hi","color":"gold"}` → `{text:"Hi",color:"gold"}`），并迁移旧版 `clickEvent`/`hoverEvent` 字段为 `click_event`/`hover_event` 以及 `url`/`command`/`value` 新载荷字段；
+    - 覆盖面板指令助手、玩家管理标题、卷轴 `sendTitle/sendMessage`、地图分享坐标、插件 `api.sendCommand` 等所有命令入口；旧版本实例仍发送原始 JSON 命令，不受影响。
+  - **26.x 属性 / 队伍命令适配**：
+    - `attribute` 命令自动将旧版 `generic.*` / `player.*` 属性 ID 转换为 26.x 的 `minecraft:*`；
+    - 26.2 队伍颜色自动规范为小写+下划线（`darkpurple` → `dark_purple`、`lightgray` → `light_gray` 等）。
+  - **服务端启动与版本识别**：
+    - 适配 26.x Paper/Purpur 新启动日志格式 `Loading Paper 26.2-... for Minecraft 26.2` 与 `This server is running Paper version 26.2-133-...`，正确识别 26.x 服务端版本与核心构建号；
+    - 修复旧版 Paper 日志顺序下核心加载器版本可能识别不到的问题（版本或 loader 任意缺失都会继续解析）；
+    - 适配 NeoForge 26.x 版本号格式（`26.2.0.x` → MC `26.2`，不再错误拼成 `1.26.2`）；
+    - Fabric 安装器版本由硬编码 `1.0.1` 改为从 Fabric Meta 动态获取最新稳定版本（默认回退 `2.0.1`，适配 26.x 启动器）。
+  - **Java 25 与服务器配置**：
+    - Java 管理/自动选择支持 Java 25（MC 26.x 最低要求），补充 Java 25 LTS 标记与可用版本兜底；Java 版本不兼容诊断提示补充 MC 26.x 需要 Java 25+；
+    - 补齐 26.2 新增 `server.properties` 项：`chat-spam-threshold-seconds`、`command-spam-threshold-seconds`、`debug`，包含中文/英文标签、详细说明、类型校验与分组展示。
+  - **资源下载与地图备份**：
+    - 资源下载器游戏版本兜底列表加入 `26.1`–`26.4`（同时保留动态 Modrinth 版本标签同步），旧核心列表继续可用；
+    - 数据包扫描/下载目标目录改为读取 `server.properties` 的 `level-name`（兼容 26.x 自定义世界名，同时回退 `world/datapacks`）；
+    - 地图备份插件 v1.0.2 同样按 `level-name` 定位/还原/克隆世界目录，兼容 26.x `world/dimensions` 嵌套维度结构；
+    - 地图插件重新打包 v1.5.0（含公开页面头像/血量/饥饿/可拖动折叠列表与 SNBT 文本兼容修复）。
+- **玩家头像、玩家延迟及地图插件 v1.5.0 增强**：
+  - **修复正版玩家头像显示为默认 Steve**：
+    - 面板 `/api/avatar` 重写：优先读取各实例 `usercache.json` 解析正版 UUID（优先 version 4 UUID，避免离线 version 3 覆盖），缺失时通过 playerdb 解析；
+    - UUID/用户名多源头像源并发竞速（crafthead / minotar / crafatar / ely.by / mc-heads 等），单个源超时自动切换，不再串行等待十几个超时；
+    - 头像缓存升级为带版本与真实图片 MIME 探测的新文件键，避免历史缓存中的默认 Steve 被持续复用；
+    - 前端 `Avatar.js`、地图插件玩家列表与地图标记统一增加 `v=2` 资源版本，避免浏览器缓存旧默认头像；
+    - 实测正版玩家 `Henvei` 可正确返回并显示真实头像，首次解析约 0.8 秒，缓存命中约 3 毫秒。
+  - **修复玩家管理延迟全部显示 -1**：
+    - 服务端在 Minecraft 进程实时日志与 `latest.log` 中捕获玩家登录的 IP 与客户端端口（兼容 IPv4 / IPv6、无前缀或带 Forge/NeoForge 前缀日志）；
+    - 使用 `ss -i -t -n state established` 按 `IP:端口` 精确匹配 TCP 连接并解析 `rtt`，兼容同 IP 多连接、多网卡与注释/本地回环连接，避免误匹配；
+    - 保留旧版日志毫秒延迟解析作为回退，并记录最近一次有效延迟，SS 临时失败时不会立刻退回 -1；
+    - 玩家管理界面延迟未知时显示 `—` 而不是 `-1ms`，并按延迟区间正常着色。
+  - **服务器地图插件 v1.5.0 修复血量/饥饿值不稳定**：
+    - 玩家位置轮询除 `Pos`、`Health`、`Dimension` 外新增 `foodLevel` 查询；
+    - 数据回包解析改为「待解析查询队列 + 字段类型匹配」，支持 `20.0f` / `20.0` / `20`、数组、字符串等 26.x 格式，即使回复乱序或某条命令失败也不会把血量/饥饿值/维度错配；
+    - 启动失败/服务停止时清理待解析队列，隐私模式与公开地图使用同一套实时血量、饥饿值数据；
+    - 离线 NBT 兼容 `health` / `food_level` 等字段别名，并在实时值暂缺时回退到玩家存档中的最近数据；
+    - 地图插件增加 `destroy()` 清理追踪定时器、日志监听与查询队列，插件禁用/更新后不再残留定时任务。
+  - **公开只读地图页面信息与交互补全**：
+    - 公开 `/players` 接口增加只读的当前血量与饥饿值（仍只返回在线玩家，不包含离线档案、背包、UUID 或管理操作）；
+    - 玩家列表与地图标记显示玩家真实头像（失败自动回退首字母）、维度标签、坐标、血量条与饥饿条；
+    - 玩家面板支持**标题栏拖动**与**折叠/展开**，适配桌面与移动端，并限制在视口范围内；页面隐藏时暂停玩家轮询以节省资源；
+    - 首次打开地图或公开地图时立即发起一轮玩家位置/血量/饥饿查询，不再等待首个 4 秒周期；
+    - 重新打包 `mc-panel-plugin-map.zip`（v1.5.0）并更新插件商店索引与插件简介。
+- **移动端工具栏扩展与多语言/配置修复**：
+  - **移动端悬浮球工具栏扩展到其他页面**：模组管理、卷轴工坊、服务器设置、地图备份（v1.0.1）、高级备份（v1.1.1）、资源下载（v2.0.1）、服务器地图（v1.4.3）页面在移动端隐藏顶部工具栏/标题行，操作统一收进右下角悬浮球面板；玩家管理移动端同时隐藏标题栏以释放空间；
+  - **修复地图备份插件配置保存后重进丢失**：`status:<instanceId>` 事件同步补齐 `autoBackup*` / `maxBackupCount` 等字段，地图备份插件保存后立即回写 `store.stats` 与实例列表缓存，重新进入配置页不再恢复旧值；
+  - **修复插件更新后侧边栏菜单重复及插件热更新状态问题**：
+    - 插件卸载清理不再依赖 `loaded` 标记，且在 `destroy()` 异常/异步失败、插件加载失败后都会强制清理已注册的侧边栏项、组件、仪表盘卡片、路由、定时器、监听器与设置缓存；
+    - `registerSidebarItem` / `registerDashboardCard` 按插件 ID 去重，侧边栏渲染按 ID 去重并对历史自定义排序去重；插件更新保留原有侧边栏位置；
+    - `load()` 增加并发加载保护（同一插件同时多次加载只执行一次），加载异常时清理注册与 require 缓存；
+    - 安装/更新插件时不再调用 `discover()` 清空所有插件状态，改为仅刷新当前插件条目，避免其他已启用插件被标记为未加载或依赖校验失败；
+    - `discover()` 跳过 `_tmp_*` / `_update_*` 等内部临时目录，避免把分析/安装临时目录识别成重复插件；
+    - 远程更新改为直接走 `install()`（保留插件 `data/` 数据与启用状态），并在更新后刷新前端插件侧边栏与组件缓存；
+    - 修复示例：插件在 `destroy()` 抛错、加载失败后残留注册等情况下再次更新会出现两个相同侧边栏菜单的问题。
+  - **代码审查补充修复**：
+    - 卷轴卸载钩子支持异步异常捕获，加载失败时清理已注册定时器/监听，热重载清理卷轴目录 require 缓存，toggle/config 路由增加载入异常处理，在线安装先移除旧文件避免残留，修复卸载异步回调可能产生 unhandled rejection；
+    - 实例选择接口兼容 `{ id }` 与 `{ instanceId }`，并修复部分 Java、文件分块上传/下载路由缺少异常处理的问题；
+    - 监控循环在无实例或活跃实例失效时避免空对象访问报错并回退到首个实例。
+  - **回退影响页面实时刷新的资源占用优化**：
+    - 之前尝试的重型模块懒加载、磁盘统计 30 秒缓存、Java 检测降频、启动日志尾部读取以及 `instances_update` 仅在变化时广播等逻辑，会导致面板页面状态/监控数据刷新不及时，可能引发误判或重复点击；
+    - 现已全部恢复为原有实时行为：`sharp`/`qrcode`/`archiver`/`systeminformation`/`adm-zip` 启动加载、磁盘统计 10 秒刷新、Java 版本每 60 秒检测、完整读取启动日志，以及监控循环每 2 秒无条件广播实例状态；同时保留后续修复的 26.x 兼容、卷轴与插件稳定性改动。
+  - **修复实例列表快速启动/停止目标错乱**：请求拦截器不再用全局当前实例覆盖显式传入的 `instanceId`（请求体/查询参数/FormData）；实例卡片快速启动/停止先选择目标实例并同步前端当前实例，再显式携带 `instanceId` 调用启动、停止及端口更换接口，修复多实例时点击第一个实例却操作第二个实例的问题；
+  - **补全面板多语言覆盖**：修复服务器设置右上角 GUI/文本模式切换按钮硬编码英文；补全面板设置页、资源下载（Modrinth）、玩家管理弹窗、初始化向导、插件更新弹窗、文件管理编辑器提示、进度弹窗、面板备份、卷轴卡片、资源下载、服务器地图侧边栏标题等界面及全局 `common.*` 缺失翻译项；
+  - 重新打包 `mc-panel-plugin-backup-instance.zip`（1.0.1）、`mc-panel-plugin-backup-mod.zip`（1.1.1）、`mc-panel-plugin-modrinth.zip`（2.0.1）与 `mc-panel-plugin-map.zip`（1.4.3）并更新插件商店索引。
+- **修复 GitHub Actions 检出失败**：
+  - 从 Git 索引移除 `参考项目/Axolotl` 子模块条目并将 `参考项目/` 加入 `.gitignore`，解决仓库没有 `.gitmodules` 时 `actions/checkout` 执行子模块更新报 `fatal: No url found for submodule path '参考项目/Axolotl' in .gitmodules` 导致构建失败的问题；本地参考项目文件保持完整。
+- **版本更新**：
+  - 面板版本由 `2.6.8` 提升至 `2.6.9`，同步更新 `package.json`、`package-lock.json`、`public/index.html`、`docs/index.html`、`docs/sw.js` 与 `server.js` 回退版本号。
+
 ## [2.6.8] - 2026-12-21
 
 ### 🧩 Minecraft 26.4 / 26.x 全面兼容修复

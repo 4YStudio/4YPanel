@@ -17,7 +17,7 @@
     {
         "id": "mc-panel-plugin-backup-instance",
         "name": "地图备份",
-        "version": "1.0.0",
+        "version": "1.0.2",
         "author": "4YStudio",
         "description": "提供实例地图的备份、还原与管理功能。",
         "category": "backups",
@@ -25,13 +25,13 @@
             "http"
         ],
         "icon": "fa-clock-rotate-left",
-        "fileSize": 12863,
+        "fileSize": 13651,
         "downloadUrl": "./plugins_shop/mc-panel-plugin-backup-instance.zip"
     },
     {
         "id": "mc-panel-plugin-backup-mod",
         "name": "高级备份",
-        "version": "1.1.0",
+        "version": "1.1.1",
         "author": "4YStudio",
         "description": "基于 Advanced Backups 模组的专业备份管理插件，支持全量/差量/增量备份多维扫描、链式安全还原与完整模组配置同步。",
         "category": "backups",
@@ -43,7 +43,7 @@
             "*"
         ],
         "icon": "fa-shield-halved",
-        "fileSize": 16574,
+        "fileSize": 16915,
         "downloadUrl": "./plugins_shop/mc-panel-plugin-backup-mod.zip"
     },
     {
@@ -92,23 +92,25 @@
     {
         "id": "mc-panel-plugin-map",
         "name": "服务器地图",
-        "version": "1.3.2",
+        "version": "1.5.0",
         "author": "4YStudio",
-        "description": "极速高性能服务器交互地图，支持实时玩家雷达、安全地表定位、离线本地渲染与平滑缩放，完美兼容插件服三维度独立文件夹架构（world_nether/world_the_end）与 26.x 新版嵌套目录、lowercase status 与字符串调色板区块格式。",
+        "description": "极速高性能服务器交互地图，支持实时玩家雷达、安全地表定位、离线本地渲染与平滑缩放；兼容 26.x 嵌套维度与字符串调色板区块格式；新增视口按需加载与异步渲染，并支持在插件设置中开启无需登录的公开只读地图页面（/map），公开页面支持玩家头像、血量/饥饿值显示、可折叠拖动玩家列表与多实例切换。",
         "category": "tools",
         "permissions": [
             "http",
+            "http.public",
             "storage",
-            "command"
+            "command",
+            "settings"
         ],
         "icon": "fa-map-location-dot",
-        "fileSize": 81810,
+        "fileSize": 100271,
         "downloadUrl": "./plugins_shop/mc-panel-plugin-map.zip"
     },
     {
         "id": "mc-panel-plugin-modrinth",
         "name": "资源下载",
-        "version": "2.0.0",
+        "version": "2.0.2",
         "author": "4YStudio",
         "description": "浏览 Modrinth 官方生态并一键下载安装模组、插件与数据包到服务器。",
         "category": "tools",
@@ -118,7 +120,7 @@
             "command"
         ],
         "icon": "fa-cloud-arrow-down",
-        "fileSize": 23722,
+        "fileSize": 24007,
         "downloadUrl": "./plugins_shop/mc-panel-plugin-modrinth.zip"
     },
     {

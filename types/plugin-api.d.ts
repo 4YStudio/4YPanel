@@ -2,7 +2,7 @@
  * 云语软件中心 4YPanel - 插件系统 TypeScript 类型定义
  * CloudLanguage 4YPanel - Plugin System TypeScript Definitions
  * 
- * @version 2.4.0
+ * @version 2.1.0
  */
 
 import type { Server as SocketIOServer, Namespace as SocketIONamespace, Socket } from "socket.io";
@@ -210,6 +210,8 @@ export interface TaskHandle {
 export interface TaskOptions {
     run: (signal: AbortSignal, ...args: any[]) => Promise<void> | void;
     autoStart?: boolean;
+    /** restart() 等待旧任务退出的超时时间（毫秒，默认 5000） */
+    stopTimeoutMs?: number;
 }
 
 export type CronStatus = "idle" | "running" | "stopped" | "circuit_broken";
@@ -246,6 +248,11 @@ export interface RouteOptions {
     requireAdmin?: boolean;
     /** 所需具体权限，例如 "instance.properties" */
     permission?: string;
+    /** 公开路由限流配置（按插件 + 前缀 + IP 固定窗口计数） */
+    rateLimit?: {
+        windowMs?: number;
+        max?: number;
+    };
 }
 
 export interface ServerLifecycleEvent {
@@ -275,9 +282,36 @@ export interface PluginLogger {
     error(...args: any[]): void;
 }
 
+export type PluginSettingFieldType = "text" | "textarea" | "number" | "boolean" | "select" | "secret" | "password";
+
+export interface PluginSettingsField {
+    key: string;
+    type?: PluginSettingFieldType;
+    label?: LocalizedString;
+    description?: LocalizedString;
+    placeholder?: LocalizedString;
+    required?: boolean;
+    default?: any;
+    options?: Array<{ value: any; label?: LocalizedString } | string | number>;
+    min?: number;
+    max?: number;
+    step?: number;
+    rows?: number;
+    [key: string]: any;
+}
+
 export interface PluginSettingsSchema {
-    fields?: Record<string, any>;
+    fields?: PluginSettingsField[] | Record<string, Partial<PluginSettingsField>>;
     defaults?: Record<string, any>;
+}
+
+export interface PluginSettingsChangeEvent {
+    values: Record<string, any>;
+    changedKeys: string[];
+    key?: string;
+    value?: any;
+    source: "panel" | "plugin" | "reset";
+    pluginId: string;
 }
 
 export interface PluginSettingsHandle {
@@ -286,6 +320,8 @@ export interface PluginSettingsHandle {
     getAll(): Record<string, any>;
     reset(key?: string): void;
     getSchema(): PluginSettingsSchema;
+    /** 设置变更监听；返回取消监听函数 */
+    onChange(handler: (event: PluginSettingsChangeEvent) => void | Promise<void>): () => void;
 }
 
 export interface PluginApi {
@@ -314,6 +350,12 @@ export interface PluginApi {
      * 访问路径：/api/public/plugins/[pluginId][prefix]
      */
     registerPublicRoutes(prefix: string, setupFn: ExpressRouter | (() => ExpressRouter), options?: RouteOptions): void;
+
+    /**
+     * 注册公开顶层路径别名（302 跳转到 /api/public/plugins/[pluginId][targetPath]）
+     * 需要 http.public 权限；插件卸载/禁用时自动清理
+     */
+    registerPublicAlias(aliasPath: string | string[], targetPath: string): void;
 
     /**
      * 注册 Socket.IO 命名空间及事件处理器
@@ -381,14 +423,14 @@ export interface PluginApi {
     /** 上报插件状态 */
     reportStatus(status: Record<string, any>): void;
 
-    /** 向指定实例发送控制台指令 */
+    /** 向指定实例发送控制台指令（自动按实例版本适配 26.x gamerule/time 语法） */
     sendCommand(instanceId: string | null | undefined, command: string): boolean;
 
     /** 获取指定实例当前在线玩家列表 */
     getOnlinePlayers(instanceId?: string | null): string[];
 
-    /** 监听所有或当前实例控制台标准输出日志 */
-    onLog(handler: (instanceId: string, logLine: string) => void): () => void;
+    /** 监听控制台标准输出日志（日志已归一化：移除 System chat/ANSI，并转换 26.x 时间/规则输出） */
+    onLog(handler: (instanceId: string, logLine: string) => void | Promise<void>): () => void;
 
     /** 注册带熔断器保护的常驻后台任务 */
     registerTask(name: string, options: TaskOptions): TaskHandle;
@@ -411,6 +453,8 @@ export interface PluginApi {
     getActiveInstanceId(): string;
     /** 获取指定实例绝对目录 */
     getInstanceDir(instanceId?: string | null): string;
+    /** 获取指定实例的 Minecraft 版本（优先运行时检测，其次 server-version.json，未知返回 null） */
+    getServerVersion(instanceId?: string | null): string | null;
     /** 获取面板运行配置 */
     getConfig(): Record<string, any>;
 }

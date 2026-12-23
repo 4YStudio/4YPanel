@@ -59,14 +59,14 @@ export default {
                             <td class="small text-muted text-nowrap">{{ new Date(b.mtime).toLocaleString() }}</td>
                             <td>
                                 <div class="d-flex flex-wrap gap-1">
-                                    <span v-if="b.options?.configs !== false" class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25" style="font-size: 0.7rem;">
+                                    <span v-if="b.options?.configs" class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25" style="font-size: 0.7rem;">
                                         <i class="fa-solid fa-gear me-1"></i>{{ $t('panel_backup.opt_config') || '配置' }}
                                     </span>
                                     <span v-if="b.options?.java && (b.options.java === true || b.options.java.length)" class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25" style="font-size: 0.7rem;">
-                                        <i class="fa-brands fa-java me-1"></i>Java ({{ Array.isArray(b.options.java) ? b.options.java.length : '全部' }})
+                                        <i class="fa-brands fa-java me-1"></i>Java ({{ Array.isArray(b.options.java) ? b.options.java.length : $t('common.all') }})
                                     </span>
                                     <span v-if="b.options?.instances && (b.options.instances === true || b.options.instances.length)" class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25" style="font-size: 0.7rem;">
-                                        <i class="fa-solid fa-server me-1"></i>实例 ({{ Array.isArray(b.options.instances) ? b.options.instances.length : '全部' }})
+                                        <i class="fa-solid fa-server me-1"></i>{{ $t('common.instance') }} ({{ Array.isArray(b.options.instances) ? b.options.instances.length : $t('common.all') }})
                                     </span>
                                 </div>
                             </td>
@@ -124,14 +124,14 @@ export default {
                         {{ b.note }}
                     </div>
                     <div class="d-flex flex-wrap gap-1 mb-2">
-                        <span v-if="b.options?.configs !== false" class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25" style="font-size: 0.65rem;">
+                        <span v-if="b.options?.configs" class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25" style="font-size: 0.65rem;">
                             <i class="fa-solid fa-gear me-1"></i>{{ $t('panel_backup.opt_config') || '配置' }}
                         </span>
                         <span v-if="b.options?.java && (b.options.java === true || b.options.java.length)" class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25" style="font-size: 0.65rem;">
-                            <i class="fa-brands fa-java me-1"></i>Java ({{ Array.isArray(b.options.java) ? b.options.java.length : '全部' }})
+                            <i class="fa-brands fa-java me-1"></i>Java ({{ Array.isArray(b.options.java) ? b.options.java.length : $t('common.all') }})
                         </span>
                         <span v-if="b.options?.instances && (b.options.instances === true || b.options.instances.length)" class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25" style="font-size: 0.65rem;">
-                            <i class="fa-solid fa-server me-1"></i>实例 ({{ Array.isArray(b.options.instances) ? b.options.instances.length : '全部' }})
+                            <i class="fa-solid fa-server me-1"></i>{{ $t('common.instance') }} ({{ Array.isArray(b.options.instances) ? b.options.instances.length : $t('common.all') }})
                         </span>
                     </div>
                     <div class="d-flex justify-content-between align-items-center pt-2 border-top">
@@ -264,21 +264,10 @@ export default {
 
                 showToast($t('panel_backup.import_success') || '备份导入成功！', 'success');
                 await loadGlobalBackups();
+                await loadInstances();
 
-                // 询问是否直接执行回档
-                openModal({
-                    title: $t('panel_backup.restore_title') || '系统回档与恢复',
-                    message: `<div class="mb-3">${$t('panel_backup.ask_restore_now', { name: filename }) || `备份文件 <strong>${filename}</strong> 导入成功！是否立即回档至此备份？`}</div><div class="alert alert-warning small mb-0"><i class="fa-solid fa-triangle-exclamation me-1"></i>回档将会安全停止所有实例并覆盖现有配置与数据，面板将自动重启。</div>`,
-                    callback: async () => {
-                        try {
-                            showToast($t('panel_backup.restoring') || '正在启动回档流程...', 'info');
-                            await api.post(`${apiBase}/restore`, { filename });
-                            waitForPanel(location.href, 60000);
-                        } catch (err) {
-                            showToast(err.response?.data?.error || err.message, 'danger');
-                        }
-                    }
-                });
+                // 导入后打开选择性恢复面板（可取消，备份仍保留在列表中）
+                askRestoreGlobalBackup({ name: filename, note: $t('panel_backup.imported_note') || '导入的备份' });
 
             } catch (e) {
                 store.task.visible = false;
@@ -386,17 +375,108 @@ export default {
             window.open(`${apiBase}/download?filename=${encodeURIComponent(b.name)}`, '_blank');
         };
 
-        const askRestoreGlobalBackup = (b) => {
+        const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[c]);
+
+        const getInstanceDisplayName = (id) => {
+            const list = [
+                ...(Array.isArray(instances.value) ? instances.value : []),
+                ...(Array.isArray(store.instanceList) ? store.instanceList : [])
+            ];
+            const found = list.find(i => i && i.id === id);
+            return found && found.name ? `${found.name} (${id})` : id;
+        };
+
+        const askRestoreGlobalBackup = async (b) => {
+            let info;
+            try {
+                const res = await api.get(`${apiBase}/contents`, { params: { filename: b.name } });
+                info = res.data || {};
+            } catch (e) {
+                showToast(e.response?.data?.error || e.message, 'danger');
+                return;
+            }
+            const manifest = info.manifest || {};
+            const dataItems = Array.isArray(manifest.data) ? manifest.data : [];
+            const javaItems = Array.isArray(manifest.java) ? manifest.java : [];
+            const instItems = Array.isArray(manifest.instances) ? manifest.instances : [];
+            const total = dataItems.length + javaItems.length + instItems.length;
+
+            if (!total) {
+                // 无法识别清单（如极旧/非标准备份包）时回退为整包回档
+                openModal({
+                    title: $t('panel_backup.restore_title') || '系统回档与恢复',
+                    message: `<div class="mb-3">${$t('panel_backup.restore_confirm', { name: escHtml(b.name) }) || `确定要将系统回档至 <strong>${escHtml(b.name)}</strong> 吗？`}</div><div class="alert alert-danger small mb-0"><i class="fa-solid fa-triangle-exclamation me-1"></i>${$t('panel_backup.restore_fallback_warning') || '未能解析该备份的内容清单，将执行整包回档。回档会安全停止所有运行中的实例，覆盖现有配置与实例数据，面板将自动重启。'}</div>`,
+                    callback: async () => {
+                        try {
+                            showToast($t('panel_backup.restoring') || '正在启动回档流程...', 'info');
+                            await api.post(`${apiBase}/restore`, { filename: b.name });
+                            waitForPanel(location.href, 60000);
+                        } catch (err) {
+                            showToast(err.response?.data?.error || err.message, 'danger');
+                        }
+                    }
+                });
+                return;
+            }
+
+            const renderSection = (title, cls, items, labelFn) => {
+                if (!items.length) return '';
+                return `
+                    <div class="mt-3">
+                        <div class="form-check small mb-1">
+                            <input class="form-check-input ${cls}-all" type="checkbox" checked onchange="document.querySelectorAll('.${cls}-item').forEach(i=>i.checked=this.checked)">
+                            <label class="form-check-label fw-bold">${title} (${items.length})</label>
+                        </div>
+                        <div class="p-2 bg-body-tertiary rounded small" style="max-height: 150px; overflow-y: auto;">
+                            ${items.map(it => `
+                                <div class="form-check mb-1">
+                                    <input class="form-check-input ${cls}-item" type="checkbox" value="${escHtml(it)}" checked>
+                                    <label class="form-check-label text-truncate d-inline-block" style="max-width: 90%;" title="${escHtml(labelFn(it))}">${escHtml(labelFn(it))}</label>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `;
+            };
+
+            const sectionData = renderSection($t('panel_backup.restore_panel_data') || '面板配置与数据', 'restore-data', dataItems, it => it);
+            const sectionJava = renderSection($t('panel_backup.restore_java_env') || 'Java 环境', 'restore-java', javaItems, it => `Java: ${it}`);
+            const sectionInst = renderSection($t('panel_backup.restore_instance_data') || 'Minecraft 实例', 'restore-inst', instItems, it => getInstanceDisplayName(it));
+
             openModal({
                 title: $t('panel_backup.restore_title') || '系统回档与恢复',
-                message: `<div class="mb-3">${$t('panel_backup.restore_confirm', { name: b.name }) || `确定要将系统回档至 <strong>${b.name}</strong> 吗？`}</div><div class="alert alert-danger small mb-0"><i class="fa-solid fa-triangle-exclamation me-1"></i>回档将会安全停止所有正在运行的实例，并覆盖现有的面板数据与实例目录，面板将自动重启。请确认已做好准备！</div>`,
+                message: `
+                    <div class="mb-2">
+                        <div class="fw-bold text-truncate" title="${escHtml(b.name)}"><i class="fa-solid fa-file-zipper text-warning me-1"></i>${escHtml(b.name)}</div>
+                        ${info.note ? `<div class="text-muted small mt-1">${escHtml(info.note)}</div>` : ''}
+                    </div>
+                    <div class="small fw-bold text-muted">${$t('panel_backup.restore_select_include') || '选择要恢复的内容'}</div>
+                    ${sectionData}
+                    ${sectionJava}
+                    ${sectionInst}
+                    <div class="alert alert-warning small mt-3 mb-0">
+                        <i class="fa-solid fa-triangle-exclamation me-1"></i>
+                        ${$t('panel_backup.restore_selection_warning') || '仅所选内容会被还原并覆盖当前对应数据（其余数据保持不变）；回档前会安全停止所有运行中的实例，完成后面板将自动重启。'}
+                    </div>
+                `,
                 callback: async () => {
+                    const selection = {
+                        data: Array.from(document.querySelectorAll('.restore-data-item:checked')).map(i => i.value),
+                        java: Array.from(document.querySelectorAll('.restore-java-item:checked')).map(i => i.value),
+                        instances: Array.from(document.querySelectorAll('.restore-inst-item:checked')).map(i => i.value)
+                    };
+                    if (!selection.data.length && !selection.java.length && !selection.instances.length) {
+                        showToast($t('panel_backup.restore_nothing_selected') || '请至少选择一项要恢复的内容', 'warning');
+                        return;
+                    }
                     try {
                         showToast($t('panel_backup.restoring') || '正在启动回档流程...', 'info');
-                        await api.post(`${apiBase}/restore`, { filename: b.name });
+                        await api.post(`${apiBase}/restore`, { filename: b.name, selection });
                         waitForPanel(location.href, 60000);
-                    } catch (e) {
-                        showToast(e.response?.data?.error || e.message, 'danger');
+                    } catch (err) {
+                        showToast(err.response?.data?.error || err.message, 'danger');
                     }
                 }
             });

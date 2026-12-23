@@ -179,11 +179,11 @@
             "zh": "阵亡坐标私信守护",
             "en": "Death Coordinates"
         },
-        "version": "1.0.0",
+        "version": "1.0.1",
         "author": "4YStudio",
         "description": {
-            "zh": "玩家阵亡时，自动通过私信与 ActionBar 安全提示阵亡时刻与关怀指引，再也不用担心找不到遗落的贵重物品！",
-            "en": "Records and privately informs players of their death coordinates upon death."
+            "zh": "玩家阵亡时自动查询阵亡位置与维度，通过私信发送阵亡坐标、死因和回程提示，并在 ActionBar 显示阵亡记录。",
+            "en": "Queries death coordinates and dimension, then privately sends the death location, cause and recovery hint, plus an ActionBar notice."
         },
         "category": "utility",
         "icon": "fa-skull-crossbones",
@@ -193,16 +193,16 @@
                 "type": "boolean",
                 "title": "私信发送提示",
                 "default": true,
-                "description": "通过私信仅向阵亡玩家本人发送死亡与回程提示"
+                "description": "通过私信仅向阵亡玩家本人发送死亡原因、阵亡坐标与回程提示"
             },
             "actionBarTip": {
                 "type": "boolean",
                 "title": "ActionBar 底部提醒",
                 "default": true,
-                "description": "复活后通过屏幕下方 ActionBar 持续提示"
+                "description": "复活后通过屏幕下方 ActionBar 持续提示阵亡记录"
             }
         },
-        "fileSize": 1412,
+        "fileSize": 2231,
         "downloadUrl": "./scrolls_shop/death-coords.zip"
     },
     {

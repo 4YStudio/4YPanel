@@ -91,13 +91,13 @@ export default {
                                                 </span>
                                             </div>
                                             <div class="small text-muted font-monospace" style="font-size: 0.65rem;">
-                                                {{ plugin.homepage ? '已关联主页 / Web' : '本地插件 / Local' }}
+                                                {{ plugin.homepage ? $t('plugins.linked_homepage') : $t('plugins.local_plugin') }}
                                             </div>
                                         </div>
                                         <!-- Buttons Panel (visible when hovered) -->
                                         <div class="card-action-view w-100 h-100 d-flex align-items-center justify-content-end">
                                             <div class="d-flex gap-2 align-items-center">
-                                                <button v-if="plugin.updateUrl" class="btn btn-sm btn-outline-warning px-2 py-0" @click="checkPluginUpdate(plugin)" :disabled="checkingUpdate === plugin.id" style="font-size: 0.72rem; border-radius: 8px;" :title="'检查更新 (Check Updates)'">
+                                                <button v-if="plugin.updateUrl" class="btn btn-sm btn-outline-warning px-2 py-0" @click="checkPluginUpdate(plugin)" :disabled="checkingUpdate === plugin.id" style="font-size: 0.72rem; border-radius: 8px;" :title="$t('plugins.check_update_tip')">
                                                     <i class="fa-solid" :class="checkingUpdate === plugin.id ? 'fa-spinner fa-spin' : 'fa-arrows-rotate'"></i>
                                                 </button>
                                                 <button v-if="pluginSettingsMap[plugin.id]" class="btn btn-sm btn-outline-info px-2 py-0" @click="openSettingsModal(plugin)" style="font-size: 0.72rem; border-radius: 8px;" :title="$t('plugins.settings') || 'Settings'">
@@ -208,13 +208,13 @@ export default {
                                             </div>
                                         </div>
                                         <div v-if="analysisResult.manifest?.dependencies" class="mt-3 p-3 bg-warning bg-opacity-10 rounded-4 border border-warning border-opacity-25">
-                                            <h6 class="fw-bold small mb-2 text-warning"><i class="fa-solid fa-box-open me-1"></i>检测到依赖项</h6>
+                                            <h6 class="fw-bold small mb-2 text-warning"><i class="fa-solid fa-box-open me-1"></i>{{ $t('plugins.dependency_found') }}</h6>
                                             <div class="d-flex flex-wrap gap-2 mb-2">
                                                 <span v-for="(ver, name) in analysisResult.manifest.dependencies" :key="name" class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 rounded-pill px-3 py-2" style="font-size: 0.7rem;">
                                                     <i class="fa-brands fa-npm me-1"></i>{{ name }}@{{ ver }}
                                                 </span>
                                             </div>
-                                            <p class="text-muted m-0" style="font-size: 0.7rem; line-height: 1.4;">系统将在安装过程中自动通过 NPM 下载这些依赖包。由于需要连接外部镜像源，安装时间可能会稍有延长。</p>
+                                            <p class="text-muted m-0" style="font-size: 0.7rem; line-height: 1.4;">{{ $t('plugins.dependency_npm_notice') }}</p>
                                         </div>
                                         <div v-if="analysisResult.manifest?.pluginDependencies && Object.keys(analysisResult.manifest.pluginDependencies).length > 0" class="mt-3 p-3 bg-info bg-opacity-10 rounded-3 border border-info border-opacity-25">
                                             <h6 class="fw-bold small mb-2 text-info"><i class="fa-solid fa-puzzle-piece me-1"></i>{{ $t('plugins.plugin_dependencies') || '插件依赖' }}</h6>
@@ -327,6 +327,7 @@ export default {
                                         </div>
                                         <textarea v-else-if="field.type === 'textarea'" class="form-control" v-model="settingsForm[field.key]" :rows="field.rows || 3" :placeholder="localize(field.placeholder)"></textarea>
                                         <input v-else-if="field.type === 'number'" type="number" class="form-control" v-model.number="settingsForm[field.key]" :min="field.min" :max="field.max" :step="field.step || 1">
+                                        <input v-else-if="field.type === 'secret' || field.type === 'password'" type="password" class="form-control" v-model="settingsForm[field.key]" :placeholder="localize(field.placeholder)" autocomplete="new-password">
                                         <input v-else type="text" class="form-control" v-model="settingsForm[field.key]" :placeholder="localize(field.placeholder)">
                                     </div>
                                 </div>
@@ -360,7 +361,7 @@ export default {
                             <div class="modal-header border-0 pb-0 pt-4 px-4">
                                 <h5 class="modal-title fw-bold">
                                     <i class="fa-solid fa-arrows-rotate me-2 text-warning"></i>
-                                    更新插件 - {{ updateInfo?.name }}
+                                    {{ $t('plugins.update_modal_title', { name: updateInfo?.name }) }}
                                 </h5>
                                 <button type="button" class="btn-close" @click="showUpdateModal = false"></button>
                             </div>
@@ -368,31 +369,31 @@ export default {
                                 <div class="p-3 bg-light bg-opacity-50 rounded-3 border mb-3 text-dark">
                                     <div class="row text-center">
                                         <div class="col-5">
-                                            <div class="small text-muted">当前版本</div>
+                                            <div class="small text-muted">{{ $t('plugins.current_version') }}</div>
                                             <div class="fw-bold text-danger">{{ updateInfo?.currentVersion }}</div>
                                         </div>
                                         <div class="col-2 d-flex align-items-center justify-content-center">
                                             <i class="fa-solid fa-arrow-right text-muted"></i>
                                         </div>
                                         <div class="col-5">
-                                            <div class="small text-muted">最新版本</div>
+                                            <div class="small text-muted">{{ $t('plugins.new_version') }}</div>
                                             <div class="fw-bold text-success">{{ updateInfo?.latestVersion }}</div>
                                         </div>
                                     </div>
                                 </div>
                                 <div v-if="updateInfo?.changelog" class="mb-3">
-                                    <label class="form-label small fw-bold text-muted">更新日志</label>
+                                    <label class="form-label small fw-bold text-muted">{{ $t('plugins.update_changelog') }}</label>
                                     <div class="p-3 rounded-3 small bg-light text-dark" style="max-height: 150px; overflow-y: auto; white-space: pre-wrap; line-height: 1.5;">
                                         {{ updateInfo?.changelog }}
                                     </div>
                                 </div>
-                                <p class="text-muted small mb-0">更新将会自动下载并热替换插件文件，加载完成后将自动重新启用。</p>
+                                <p class="text-muted small mb-0">{{ $t('plugins.update_note') }}</p>
                             </div>
                             <div class="modal-footer border-0 pt-0 px-4 pb-4">
                                 <button class="btn rounded-pill px-4" @click="showUpdateModal = false" :disabled="updatingPluginRemote" :class="store.isDark ? 'btn-outline-light' : 'btn-light'">{{ $t('common.cancel') }}</button>
                                 <button class="btn btn-primary rounded-pill px-4 fw-bold" @click="triggerRemoteUpdate" :disabled="updatingPluginRemote">
                                     <span v-if="updatingPluginRemote" class="spinner-border spinner-border-sm me-1"></span>
-                                    <i v-else class="fa-solid fa-check me-1"></i>立即更新
+                                    <i v-else class="fa-solid fa-check me-1"></i>{{ $t('plugins.update_now') }}
                                 </button>
                             </div>
                         </div>
@@ -707,6 +708,7 @@ export default {
                 showToast('插件更新成功！已自动加载新版本。', 'success');
                 showUpdateModal.value = false;
                 await refreshPlugins();
+                if (window.loadPlugins) await window.loadPlugins();
             } catch (e) {
                 showToast('更新失败: ' + (e.response?.data?.error || e.message), 'danger');
             } finally {

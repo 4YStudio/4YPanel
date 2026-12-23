@@ -1,9 +1,5 @@
 import { ref, watch, toRefs, computed, onUnmounted } from '/js/vue.esm-browser.js';
 
-// 全局 UUID 缓存与成功源缓存
-const playerUuidCache = new Map();
-const playerFavSourceCache = new Map();
-
 // 内置默认 Steve 经典像素面孔 (SVG Data URL，0网络依赖，100%兜底)
 const STEVE_SVG_DATA_URL = 'data:image/svg+xml;utf8,' + encodeURIComponent(`
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" width="64" height="64" shape-rendering="crispEdges">
@@ -79,63 +75,29 @@ export default {
         const isLoaded = ref(false);
         const candidateList = ref([]);
 
-        // 默认兜底头像
+        // 默认兜底头像（正版/Alex 由名字稳定决定，避免闪烁）
         const defaultSvg = computed(() => {
             const name = player.value || '';
             const isAlex = (name.charCodeAt(0) + name.length) % 2 === 1;
             return isAlex ? ALEX_SVG_DATA_URL : STEVE_SVG_DATA_URL;
         });
 
-        // 构造候选源链路
-        const updateCandidates = (name, uuid) => {
+        // 头像解析逻辑统一收敛到服务端 /api/avatar：
+        //  - 正版账号由服务端通过 Mojang 官方接口解析真实 UUID 后取头像；
+        //  - 第三方账号由服务端通过 LittleSkin 接口取头像（不存在返回 404）；
+        //  - 前端不再直连 crafthead/minotar 等源（它们对未知玩家会返回 200 默认 Steve，造成误判与错误缓存）。
+        const updateCandidates = (name) => {
             if (!name) {
                 candidateList.value = [defaultSvg.value];
+                isLoaded.value = true;
                 return;
             }
-
             const cleanName = encodeURIComponent(name);
-            const targetId = uuid ? encodeURIComponent(uuid) : cleanName;
             const sz = size.value || 64;
-            const list = [];
-
-            // 1. 面板本地代理与缓存 (0ms 磁盘极速，全源聚合支持官方/LittleSkin/Ely.by)
-            list.push(`/api/avatar?player=${cleanName}&size=${sz}`);
-
-            // 2. Crafthead 2D 正面头像 (官方高速边缘，404 不拦截)
-            list.push(`https://crafthead.net/avatar/${targetId}/${sz}`);
-
-            // 3. LittleSkin 玩家 2D 正面头像 (国内主流第三方皮肤站，404 不拦截)
-            list.push(`https://littleskin.cn/avatar/player/${cleanName}?size=${sz}`);
-
-            // 4. Ely.by 国际第三方皮肤站 (404 不拦截)
-            list.push(`https://skinsystem.ely.by/avatars/${cleanName}.png`);
-            list.push(`https://skinsystem.ely.by/avatars/${cleanName}`);
-
-            // 5. Minotar 2D 正面头像 (带 Helm 帽子层)
-            list.push(`https://minotar.net/helm/${cleanName}/${sz}`);
-
-            // 6. MC-Heads 2D 正面头像 (兜底源，未找到时可能返回默认 Steve)
-            list.push(`https://mc-heads.net/avatar/${targetId}/${sz}`);
-
-            // 7. Crafatar 2D 正面头像 (备用候选源)
-            if (uuid) {
-                list.push(`https://crafatar.com/avatars/${encodeURIComponent(uuid)}?size=${sz}&overlay`);
-            }
-
-            // 8. 终极兜底：本地 Steve / Alex 经典 2D 像素面孔 SVG
-            list.push(defaultSvg.value);
-
-            // 如果该玩家此前已有成功记录的源类型，优先尝试该源
-            const favUrl = playerFavSourceCache.get(name);
-            if (favUrl && list.includes(favUrl)) {
-                const idx = list.indexOf(favUrl);
-                if (idx > 0) {
-                    list.splice(idx, 1);
-                    list.unshift(favUrl);
-                }
-            }
-
-            candidateList.value = list;
+            candidateList.value = [
+                `/api/avatar?player=${cleanName}&size=${sz}&v=3`,
+                defaultSvg.value
+            ];
             sourceIndex.value = 0;
             isLoaded.value = false;
         };
@@ -155,7 +117,7 @@ export default {
             if (sourceIndex.value < candidateList.value.length - 1) {
                 sourceIndex.value++;
             } else {
-                // 如果所有网络源都失败，显示默认兜底
+                // 如果所有候选源都失败，显示默认兜底
                 isLoaded.value = true;
             }
         };
@@ -163,45 +125,11 @@ export default {
         const handleImgLoad = () => {
             if (isDisposed) return;
             isLoaded.value = true;
-            const current = currentSrc.value;
-            // 记住该玩家成功的源
-            if (current && !current.startsWith('data:') && player.value) {
-                playerFavSourceCache.set(player.value, current);
-            }
-        };
-
-        // 异步尝试获取精确 Mojang UUID（非阻塞）
-        const resolveUuid = async (name) => {
-            if (isDisposed || !name || playerUuidCache.has(name)) {
-                if (!isDisposed && playerUuidCache.has(name)) {
-                    const uuid = playerUuidCache.get(name);
-                    if (uuid) updateCandidates(name, uuid);
-                }
-                return;
-            }
-
-            try {
-                const res = await fetch(`https://playerdb.co/api/player/minecraft/${encodeURIComponent(name)}`);
-                if (isDisposed) return;
-                const data = await res.json();
-                if (isDisposed) return;
-                if (data.success && data.code === 'player.found') {
-                    const uuid = data.data.player.raw_id || data.data.player.id;
-                    playerUuidCache.set(name, uuid);
-                    // 仅当当前还未成功加载或是兜底时，或者为了更高画质更新 candidates
-                    updateCandidates(name, uuid);
-                } else {
-                    playerUuidCache.set(name, '');
-                }
-            } catch {
-                if (!isDisposed) playerUuidCache.set(name, '');
-            }
         };
 
         watch(player, (newVal) => {
             if (newVal) {
-                updateCandidates(newVal, playerUuidCache.get(newVal) || '');
-                resolveUuid(newVal);
+                updateCandidates(newVal);
             } else {
                 candidateList.value = [defaultSvg.value];
                 isLoaded.value = true;
@@ -210,7 +138,7 @@ export default {
 
         watch(size, () => {
             if (player.value) {
-                updateCandidates(player.value, playerUuidCache.get(player.value) || '');
+                updateCandidates(player.value);
             }
         });
 

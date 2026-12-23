@@ -5,19 +5,19 @@ import { showToast, openModal, t, uploadFileWithChunk, isLargeFile } from '../ut
 
 export default {
     template: `
-    <div class="h-100 d-flex flex-column">
+    <div class="h-100 d-flex flex-column file-manager-view">
         <Transition name="fade" mode="out-in">
             <!-- 1. 文件列表视图 -->
             <div v-if="!editingFile && !previewingFile" class="d-flex flex-column h-100" key="list"
                 @dragenter.prevent="dragCounter++; isDragging = true" @dragleave.prevent="dragCounter--; if (dragCounter <= 0) { isDragging = false; dragCounter = 0; }" @dragover.prevent @drop.prevent="dragCounter = 0; isDragging = false; handleDrop($event)">
                 <!-- 页面标题 -->
-                <div class="page-header d-flex justify-content-between align-items-center">
+                <div class="page-header file-page-header d-none d-md-flex justify-content-between align-items-center">
                     <h3 class="m-0 fw-bold"><i class="fa-solid fa-folder-open me-2 text-primary"></i>{{ $t('sidebar.files') }}</h3>
                 </div>
 
                 <!-- 顶部导航栏 -->
-                <div class="row g-2 align-items-center mb-2">
-                    <div class="col-12 col-md-auto flex-grow-1 overflow-hidden">
+                <div class="row g-2 align-items-center mb-2 file-nav-row">
+                    <div class="col-12 col-md-auto flex-grow-1 overflow-hidden file-breadcrumb-col">
                         <nav aria-label="breadcrumb">
                             <ol class="breadcrumb mb-0 p-2 rounded-3 flex-nowrap overflow-auto no-scrollbar file-breadcrumb-bar" style="font-size: 0.9rem; background-color: var(--c-surface) !important; border: 1px solid rgba(255,255,255,0.1); min-height: 38px; display: flex; flex-direction: row; align-items: center;">
                                 <li class="breadcrumb-item text-primary cursor-pointer breadcrumb-nav-item" @click="changeDir('')">
@@ -32,7 +32,7 @@ export default {
                             </ol>
                         </nav>
                     </div>
-                    <div class="col-12 col-md-auto">
+                    <div class="col-12 col-md-auto file-search-col" :class="{ 'mobile-open': mobileSearchOpen }">
                         <div class="file-search-container d-flex align-items-center px-2.5 rounded-3 border" 
                              style="background-color: var(--c-surface); border-color: rgba(255,255,255,0.1) !important; min-height: 45px; min-width: 200px;padding: 0 10px">
                             <i class="fa-solid fa-magnifying-glass text-muted me-2" style="font-size: 0.8rem;"></i>
@@ -50,10 +50,14 @@ export default {
                             </button>
                         </div>
                     </div>
+                    <button type="button" class="mobile-file-search-toggle d-md-none" @click="mobileSearchOpen = !mobileSearchOpen" :title="$t('common.search')" :aria-label="$t('common.search')">
+                        <i class="fa-solid" :class="mobileSearchOpen ? 'fa-xmark' : 'fa-magnifying-glass'"></i>
+                    </button>
                 </div>
 
-                <!-- 操作工具栏 -->
-                <div class="card mb-3 bg-body-tertiary border-secondary flex-shrink-0">
+                <!-- 操作工具栏（移动端折叠为右下角悬浮球） -->
+                <div v-if="mobileToolbarOpen" class="file-mobile-toolbar-backdrop d-md-none" @click="mobileToolbarOpen = false"></div>
+                <div class="card mb-3 bg-body-tertiary border-secondary flex-shrink-0 file-toolbar-card" :class="{ 'mobile-open': mobileToolbarOpen }" @click="mobileToolbarOpen = false">
                     <div class="card-body p-2 d-flex flex-wrap gap-2 align-items-center">
                         <div class="btn-group">
                             <button v-if="currentPath !== ''" class="btn btn-sm btn-outline-secondary file-action-btn" @click="goUp()" :title="$t('files.go_up')"><i class="fa-solid fa-turn-up"></i></button>
@@ -79,9 +83,13 @@ export default {
                         </div>
                     </div>
                 </div>
+                <button type="button" class="mobile-file-fab d-md-none" :class="{ active: mobileToolbarOpen }" @click="mobileToolbarOpen = !mobileToolbarOpen" :title="$t('common.actions')" :aria-label="$t('common.actions')">
+                    <i class="fa-solid fa-screwdriver-wrench"></i>
+                    <span v-if="selectedFiles.length" class="file-fab-badge">{{ selectedFiles.length }}</span>
+                </button>
 
                 <!-- 文件列表表格 -->
-                <div class="card flex-grow-1 overflow-hidden position-relative" style="border-radius: 12px;">
+                <div class="card flex-grow-1 overflow-hidden position-relative file-list-card" style="border-radius: 12px;">
                     <!-- 拖拽上传遮罩 -->
                     <div v-if="isDragging" class="position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center" style="z-index: 10; background: rgba(var(--bs-primary-rgb), 0.15); backdrop-filter: blur(2px); border-radius: 12px; border: 3px dashed var(--bs-primary);">
                         <div class="text-center text-primary">
@@ -308,13 +316,13 @@ export default {
                         <button class="btn btn-sm btn-outline-secondary px-2 font-monospace fw-bold" 
                                 :class="{ 'btn-primary text-white': searchMatchCase }"
                                 @click="searchMatchCase = !searchMatchCase; onSearchInput();" 
-                                title="Match Case (大小写敏感)">
+                                :title="$t('files.editor.match_case')">
                             Aa
                         </button>
                         <button class="btn btn-sm btn-outline-secondary px-2 font-monospace fw-bold" 
                                 :class="{ 'btn-primary text-white': searchMatchWord }"
                                 @click="searchMatchWord = !searchMatchWord; onSearchInput();" 
-                                title="Match Whole Word (全词匹配)">
+                                :title="$t('files.editor.match_word')">
                             \\b
                         </button>
 
@@ -393,7 +401,7 @@ export default {
                             type="button" 
                             class="editor-symbol-btn flex-shrink-0" 
                             @click="insertSymbol(sym)"
-                            :title="sym === 'Tab' ? 'Insert 2 spaces' : sym">
+                            :title="sym === 'Tab' ? $t('files.editor.insert_spaces') : sym">
                         {{ sym }}
                     </button>
                 </div>
@@ -528,6 +536,8 @@ export default {
         const selectedFiles = ref([]);
         const selectAll = ref(false);
         const searchQuery = ref('');
+        const mobileSearchOpen = ref(false);
+        const mobileToolbarOpen = ref(false);
         const activeActionMenu = ref(null);
         const { proxy } = getCurrentInstance();
         const $t = proxy.$t;
@@ -1511,7 +1521,7 @@ export default {
         });
 
         return {
-            currentPath, pathParts, fileList, filteredFiles, selectedFiles, selectAll, searchQuery,
+            currentPath, pathParts, fileList, filteredFiles, selectedFiles, selectAll, searchQuery, mobileSearchOpen, mobileToolbarOpen,
             editingFile, fileContent, hasUnsavedChanges, editorArea, clipboard, fileUp, folderUp, isDragging, dragCounter,
             previewingFile, previewType, previewData,
             isNavigating, isLoadingFiles,

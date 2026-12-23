@@ -41,3 +41,6 @@ db/
 # OS Files
 .DS_Store
 Thumbs.db
+
+# Reference Projects
+参考项目/

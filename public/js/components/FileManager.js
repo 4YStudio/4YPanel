@@ -1,7 +1,7 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted, getCurrentInstance, nextTick } from '/js/vue.esm-browser.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { showToast, openModal, t, uploadFileWithChunk, isLargeFile } from '../utils.js';
+import { showToast, openModal, t, uploadFileWithChunk, isLargeFile, uploadErrorMessage } from '../utils.js';
 
 export default {
     template: `
@@ -1363,7 +1363,8 @@ export default {
                 if (e.name === 'AbortError' || axios.isCancel(e) || e.message === 'canceled') {
                     showToast('已取消上传', 'warning');
                 } else {
-                    showToast($t('common.error'), 'danger');
+                    const msg = uploadErrorMessage(e, $t('common.error'));
+                    showToast(msg || $t('common.error'), 'danger');
                 }
             } finally {
                 setTimeout(() => store.task.visible = false, 500);

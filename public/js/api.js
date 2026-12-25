@@ -1,4 +1,5 @@
 import { store } from './store.js';
+import { showToast } from './utils.js';
 
 // Add instanceId to all requests if set
 axios.interceptors.request.use(config => {
@@ -25,6 +26,29 @@ axios.interceptors.request.use(config => {
     }
     return config;
 });
+
+
+// 会话在面板重启或过期后失效时，后端会在上传等请求上返回 401；
+// 统一回到登录页，避免停留在陈旧界面继续操作导致 401 被代理转成 502。
+let authExpiredNotifying = false;
+axios.interceptors.response.use(
+    response => response,
+    error => {
+        const status = error?.response?.status;
+        const url = error?.config?.url || '';
+        const isAuthEndpoint = /^\/api\/auth(\/|$)/.test(url);
+        if (status === 401 && store.auth.loggedIn && !isAuthEndpoint && !authExpiredNotifying) {
+            authExpiredNotifying = true;
+            store.auth.loggedIn = false;
+            store.auth.isSubAccount = false;
+            store.auth.username = '';
+            store.auth.permissions = [];
+            showToast('common.session_expired', 'warning');
+            setTimeout(() => { authExpiredNotifying = false; }, 1500);
+        }
+        return Promise.reject(error);
+    }
+);
 
 export const api = {
     get: (url, config = {}) => axios.get(url, config),

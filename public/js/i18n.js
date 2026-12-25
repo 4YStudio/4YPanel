@@ -4,6 +4,9 @@ export const messages = {
     zh: {
         common: {
             cancel: '取消',
+            session_expired: '登录状态已失效，请重新登录',
+            upload_failed: '上传失败',
+            upload_proxy_error: '上传失败 (HTTP {status})：请刷新页面确认登录状态，或检查反向代理的上传大小/超时限制',
             confirm: '确认',
             execute: '执行',
             save: '保存',
@@ -1556,6 +1559,9 @@ export const messages = {
     en: {
         common: {
             cancel: 'Cancel',
+            session_expired: 'Your session has expired. Please sign in again.',
+            upload_failed: 'Upload failed',
+            upload_proxy_error: 'Upload failed (HTTP {status}): refresh to verify your login, or check reverse proxy upload size/timeout limits',
             confirm: 'Confirm',
             execute: 'Execute',
             save: 'Save',

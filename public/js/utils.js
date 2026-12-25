@@ -16,6 +16,19 @@ export const t = (key, params = {}) => {
     return value;
 };
 
+export const uploadErrorMessage = (err, fallback = '') => {
+    if (!err) return fallback;
+    const status = err.response?.status;
+    const serverMsg = err.response?.data?.error;
+    if (serverMsg) return serverMsg;
+    if (status === 401) return t('common.session_expired');
+    if (status === 502 || status === 504) {
+        return t('common.upload_proxy_error', { status });
+    }
+    if (status) return `${t('common.upload_failed')} (HTTP ${status})`;
+    return err.message || fallback || t('common.upload_failed');
+};
+
 export const toasts = ref([]);
 
 export const removeToast = (id) => {

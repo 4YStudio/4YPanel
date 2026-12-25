@@ -1,7 +1,7 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted, getCurrentInstance } from '/js/vue.esm-browser.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { showToast, openModal, uploadFileWithChunk, isLargeFile } from '../utils.js';
+import { showToast, openModal, uploadFileWithChunk, isLargeFile, uploadErrorMessage } from '../utils.js';
 
 const DEFAULT_ICON = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0icmdiKDEwOCwgMTE3LCAxMjUpIiBvcGFjaXR5PSIuNSI+PHBhdGggZD0iTTEyIDJMMiA3djEwbDEwIDUgMTAtNXYtMTBMMTIgMnptMCAyLjg2bDcuNSAzLjc1LTMuNSAxLjc1LTcuNS0zLjc1IDMuNS0xLjc1em0tOC41IDUuNTVMTEUgMTQuMXY3LjNsLTcuNS0zLjc1di03LjN6TTIyIDE3LjI1bC03LjUgMy43NXYtNy4zbDcuNS0zLjc1djcuM3oiLz48L3N2Zz4=';
 
@@ -1034,7 +1034,8 @@ export default {
                 if (err.name === 'AbortError' || axios.isCancel(err) || err.message === 'canceled') {
                     showToast('已取消上传', 'warning');
                 } else {
-                    showToast($t('common.error'), 'danger');
+                    const msg = uploadErrorMessage(err, $t('common.error'));
+                    showToast(msg || $t('common.error'), 'danger');
                 }
             } finally {
                 setTimeout(() => { store.task.visible = false; }, 500);

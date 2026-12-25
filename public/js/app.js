@@ -171,19 +171,25 @@ const app = createApp({
 
         const loadAppearanceImages = async () => {
             try {
-                await api.get('/api/appearance/logo');
-                store.customLogoUrl = '/api/appearance/logo?t=' + Date.now();
-                const favicon = document.querySelector("link[rel*='icon']") || document.createElement('link');
-                favicon.type = 'image/x-icon';
-                favicon.rel = 'icon';
-                favicon.href = store.customLogoUrl;
-                document.getElementsByTagName('head')[0].appendChild(favicon);
-            } catch (_) { }
-            try {
-                await api.get('/api/appearance/background');
-                store.customBgUrl = '/api/appearance/background?t=' + Date.now();
-                document.documentElement.style.setProperty('--app-bg-image', `url(${store.customBgUrl})`);
-                document.body.classList.add('has-bg-image');
+                const res = await api.get('/api/appearance/config');
+                const cfg = res.data || {};
+                if (cfg.hasLogo) {
+                    store.customLogoUrl = '/api/appearance/logo?t=' + Date.now();
+                    const favicon = document.querySelector("link[rel*='icon']") || document.createElement('link');
+                    favicon.type = 'image/x-icon';
+                    favicon.rel = 'icon';
+                    favicon.href = store.customLogoUrl;
+                    document.getElementsByTagName('head')[0].appendChild(favicon);
+                }
+                if (cfg.hasBackground) {
+                    store.customBgUrl = '/api/appearance/background?t=' + Date.now();
+                    document.documentElement.style.setProperty('--app-bg-image', `url(${store.customBgUrl})`);
+                    document.body.classList.add('has-bg-image');
+                } else {
+                    store.customBgUrl = '';
+                    document.documentElement.style.removeProperty('--app-bg-image');
+                    document.body.classList.remove('has-bg-image');
+                }
             } catch (_) { }
         };
 

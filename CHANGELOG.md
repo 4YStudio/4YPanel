@@ -1,5 +1,27 @@
 # 4YPanel 更新日志
 
+## [2.6.10] - 2026-12-25
+
+- **修复重启面板/会话失效后上传返回 502 与错误提示丢失**：
+  - 面板重启后内存会话会失效，旧页面继续上传大文件时后端在未读取请求体的情况下提前返回 401，Node/反向代理关闭连接导致浏览器看到 502，且 `ModsManager.js` 的 catch 块误引用未定义变量 `e` 抛出 `ReferenceError`，掩盖了真实错误；
+  - 服务端 `requireAuth` / `requirePermission` / `requireAdmin` / 插件鉴权中间件鉴权失败时先排空请求体（最长等待 10 秒）再返回 JSON 401/403，避免连接被重置为 502；
+  - 前端 Axios 统一处理非登录接口的 401 响应：清除登录状态并回到登录页、提示「登录状态已失效，请重新登录」，避免停留在旧页面继续操作；
+  - 修复 `ModsManager.js` catch 块 `e` 未定义的 `ReferenceError`，并统一文件管理/模组上传的错误提示，对 502/504 明确提示检查登录状态或反向代理上传限制；
+  - 确认同文件名上传会覆盖已有模组/文件（服务端 `fs.move(..., { overwrite: true })` 已实测生效，并同步刷新列表）。
+- **消除外观图片探测产生的 404 噪音**：`/api/appearance/config` 返回 `hasLogo` / `hasBackground` 状态，启动流程与面板设置改为依据该状态加载图片，不再对不存在的 `/api/appearance/logo`、`/api/appearance/background` 发起请求。
+
+- **修复初始化向导渲染崩溃**：`SetupWizard.js` 的 `formatSizeText` 在 `setup()` 中误用模板全局 `$t` 导致 `ReferenceError: $t is not defined`，改为使用组件内 `createI18n(store)` 生成的 `t()` 函数。
+
+- **修复资源下载依赖安装卡死与上传 502/失败问题**：
+  - 资源下载插件 `/download` 改为可中止的流式下载：增加 15 秒连接超时、20 秒无数据空闲超时、客户端断开取消、流错误处理与临时文件 `.part` 清理，成功后原子替换目标文件，避免 Modrinth CDN 卡住导致后端请求永不返回；
+  - 依赖安装弹窗不再锁死：安装过程中支持取消/关闭弹窗，取消会中止当前下载请求并解除界面禁用状态；单版本下载与依赖解析请求增加前端超时；上传/安装失败提示显示具体错误信息；
+  - 面板上传临时目录从系统 `/tmp/mc-uploads` 改到 `data/tmp_uploads`（与实例同盘，避免 `/tmp` 空间不足/跨盘移动/权限导致上传失败）；
+  - 上传路由将 multer 解析提前到 `withInstance` 之前，正确读取 FormData 中的 `instanceId/path/fileNames`，避免多实例上传定位错误或未读取请求体即返回错误（经反向代理时可能表现为 502）；
+  - 新增统一 API 错误处理中间件：对 Multer 超限/非法 multipart/请求体过大等返回 JSON 状态码错误，而不是默认 HTML 或连接重置。
+
+- **版本更新**：
+  - 面板版本由 `2.6.9` 提升至 `2.6.10`，同步更新 `package.json`、`package-lock.json`、`public/index.html`、`docs/index.html`、`docs/sw.js`、`avatar-resolver.js` 与 `server.js` 回退版本号。
+
 ## [2.6.9] - 2026-12-23
 
 - **实例控制台支持命令历史（类似 Linux 终端）**：

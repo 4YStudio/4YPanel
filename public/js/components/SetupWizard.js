@@ -406,7 +406,7 @@ export default {
 
         const formatSizeText = (processed, total) => {
             if (!processed || processed <= 0) {
-                return total > 0 ? ('0 / ' + formatBytes(total)) : $t('setup.calculating');
+                return total > 0 ? ('0 / ' + formatBytes(total)) : t('setup.calculating');
             }
             if (total && total > 0) {
                 return formatBytes(processed) + ' / ' + formatBytes(total);

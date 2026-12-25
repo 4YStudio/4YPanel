@@ -35,9 +35,9 @@ try {
 } catch (_) {}
 
 const pkgInfo = (() => {
-    try { return require('./package.json'); } catch (e) { return { version: '2.6.9' }; }
+    try { return require('./package.json'); } catch (e) { return { version: '2.6.10' }; }
 })();
-const APP_VERSION = pkgInfo.version || '2.6.9';
+const APP_VERSION = pkgInfo.version || '2.6.10';
 const STARTUP_TIME = Date.now();
 const APP_CODENAME = 'Universal Multi-Architecture Support';
 const MODRINTH_UA = `CloudSpeak/4YPanel/${APP_VERSION} (henvei@cloudspeak.com)`;
@@ -1658,7 +1658,10 @@ if (!isSingleProcess && cluster.isPrimary) {
 
 } else {
     // Worker Process Logic 或 Single-Process Logic
-    const upload = multer({ dest: path.join(os.tmpdir(), 'mc-uploads') });
+    // 上传临时目录使用面板数据目录（避免 /tmp 空间不足、跨文件系统 move 缓慢或权限问题）
+    const UPLOAD_TEMP_DIR = path.join(DATA_DIR, 'tmp_uploads');
+    fs.ensureDirSync(UPLOAD_TEMP_DIR);
+    const upload = multer({ dest: UPLOAD_TEMP_DIR });
 
     if (isSingleProcess) {
         writePid();
@@ -1984,13 +1987,41 @@ if (!isSingleProcess && cluster.isPrimary) {
         cookie: { maxAge: appConfig.sessionTimeout * 24 * 60 * 60 * 1000 }
     }));
 
+    // 鉴权失败时若请求体仍在传输（例如过期会话发起大文件上传），先排空再返回，
+    // 避免 Node/反向代理因提前关闭连接发送 RST/502，让前端能拿到真正的 401 并引导重新登录。
+    const sendAuthError = (req, res, status, payload) => {
+        const finish = () => {
+            if (res.headersSent) return;
+            res.status(status).json(payload);
+        };
+        const hasBody = !req.readableEnded && !req.complete &&
+            (req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) > 0);
+        if (!hasBody) return finish();
+        let done = false;
+        let timer = null;
+        const finishOnce = () => {
+            if (done) return;
+            done = true;
+            if (timer) clearTimeout(timer);
+            finish();
+        };
+        timer = setTimeout(finishOnce, 10000);
+        req.once('end', finishOnce);
+        req.once('error', finishOnce);
+        req.once('aborted', finishOnce);
+        req.once('close', () => {
+            if (req.readableEnded) finishOnce();
+        });
+        req.resume();
+    };
+
     const requireAuth = (req, res, next) => {
         if (req.session.authenticated) return next();
         const cliSecret = req.headers['x-cli-secret'];
         if (cliSecret && cliSecret === appConfig.cliSecret) {
             return next();
         }
-        res.status(401).json({ error: '未授权' });
+        sendAuthError(req, res, 401, { error: '未授权' });
     };
 
     const requireAdmin = (req, res, next) => {
@@ -1999,10 +2030,10 @@ if (!isSingleProcess && cluster.isPrimary) {
             return next();
         }
         if (!req.session.authenticated) {
-            return res.status(401).json({ error: '未授权' });
+            return sendAuthError(req, res, 401, { error: '未授权' });
         }
         if (req.session.isSubAccount) {
-            return res.status(403).json({ error: '仅限主管理员访问' });
+            return sendAuthError(req, res, 403, { error: '仅限主管理员访问' });
         }
         next();
     };
@@ -2014,7 +2045,7 @@ if (!isSingleProcess && cluster.isPrimary) {
                 return next();
             }
             if (!req.session.authenticated) {
-                return res.status(401).json({ error: '未授权' });
+                return sendAuthError(req, res, 401, { error: '未授权' });
             }
             if (!req.session.isSubAccount) {
                 return next();
@@ -2023,7 +2054,7 @@ if (!isSingleProcess && cluster.isPrimary) {
             if (permissions.includes(permission)) {
                 return next();
             }
-            res.status(403).json({ error: '权限不足，无法进行此操作' });
+            sendAuthError(req, res, 403, { error: '权限不足，无法进行此操作' });
         };
     };
 
@@ -2071,7 +2102,7 @@ if (!isSingleProcess && cluster.isPrimary) {
         const pluginId = req.params.pluginId;
         const permission = getPluginPermission(pluginId);
         if (!req.session.authenticated) {
-            return res.status(401).json({ error: '未授权' });
+            return sendAuthError(req, res, 401, { error: '未授权' });
         }
         if (!req.session.isSubAccount) {
             return next();
@@ -2080,7 +2111,7 @@ if (!isSingleProcess && cluster.isPrimary) {
         if (permissions.includes(permission)) {
             return next();
         }
-        res.status(403).json({ error: '权限不足，无法进行此操作' });
+        sendAuthError(req, res, 403, { error: '权限不足，无法进行此操作' });
     };
 
     pluginLoader.requireAuth = pluginAuthMiddleware;
@@ -7224,7 +7255,7 @@ threaded_server_support=false
         if (fs.existsSync(iconPath)) res.sendFile(iconPath);
         else res.status(404).send('No icon');
     });
-    app.post('/api/server/icon', requirePermission('instance.properties'), withInstance, upload.single('icon'), async (req, res) => {
+    app.post('/api/server/icon', requirePermission('instance.properties'), upload.single('icon'), withInstance, async (req, res) => {
         try {
             if (!req.file) return res.status(400).json({ error: 'No file' });
             await fs.move(req.file.path, path.join(req.instDir, 'server-icon.png'), { overwrite: true });
@@ -7271,7 +7302,14 @@ threaded_server_support=false
     app.get('/api/appearance/config', (req, res) => {
         try {
             const appearance = appConfig.appearance || {};
-            res.json(appearance);
+            let hasLogo = false;
+            let hasBackground = false;
+            try {
+                const files = fs.readdirSync(APPEARANCE_DIR);
+                hasLogo = files.some(f => f.startsWith('logo.'));
+                hasBackground = files.some(f => f.startsWith('background.'));
+            } catch (_) { }
+            res.json({ ...appearance, hasLogo, hasBackground });
         } catch (e) { res.status(500).json({ error: e.message }); }
     });
 
@@ -7874,7 +7912,7 @@ threaded_server_support=false
         }
     };
 
-    app.post('/api/files/upload', requirePermission('instance.files'), withInstance, upload.array('files'), async (req, res) => {
+    app.post('/api/files/upload', requirePermission('instance.files'), upload.array('files'), withInstance, async (req, res) => {
         const { instDir } = req;
         const targetDir = req.body.path ? path.join(instDir, req.body.path) : instDir;
         if (!isPathInside(targetDir, instDir)) return res.status(403).json({ error: 'Access Denied' });
@@ -7923,7 +7961,7 @@ threaded_server_support=false
         }
     });
 
-    app.post('/api/files/chunk/upload', requirePermission('instance.files'), withInstance, upload.single('chunk'), async (req, res) => {
+    app.post('/api/files/chunk/upload', requirePermission('instance.files'), upload.single('chunk'), withInstance, async (req, res) => {
         const { uploadId, chunkIndex } = req.body;
         if (!uploadId || chunkIndex === undefined) return res.status(400).json({ error: 'Missing params' });
         if (!req.file) return res.status(400).json({ error: 'Missing chunk file' });
@@ -8874,6 +8912,36 @@ threaded_server_support=false
         res.json({ version: APP_VERSION, startupTime: STARTUP_TIME });
     });
 
+
+    // 统一 HTTP / API 错误处理（Multer 上传错误、请求体过大、非法 multipart 等）
+    // 避免 Express 默认返回 HTML 错误页或连接被提前重置，导致前置反向代理返回 502
+    app.use((err, req, res, next) => {
+        if (!err) return next();
+        if (res.headersSent) return next(err);
+        const code = err.code || '';
+        let status = Number(err.status || err.statusCode) || 500;
+        let message = err.message || '服务器内部错误';
+        if (code === 'LIMIT_FILE_SIZE') {
+            status = 413;
+            message = '上传文件超过大小限制';
+        } else if (code && code.startsWith('LIMIT_')) {
+            status = 400;
+            message = `上传请求不符合限制 (${code})`;
+        } else if (err.type === 'entity.too.large') {
+            status = 413;
+            message = '请求体过大';
+        } else if (err.type === 'entity.parse.failed') {
+            status = 400;
+            message = '请求体格式错误';
+        }
+        console.error('[HTTP Error]', req.method, req.originalUrl || req.url, status, message);
+        const isApi = String(req.originalUrl || req.url || '').startsWith('/api/');
+        if (isApi) {
+            res.status(status).json({ error: message });
+        } else {
+            res.status(status).send(message);
+        }
+    });
 
     const listenHost = getCliOption('host') || process.env.HOST || process.env.PANEL_HOST || appConfig.host || '0.0.0.0';
     const listenPort = parseInt(getCliOption('port') || process.env.PORT || appConfig.port || 3000, 10);

@@ -847,12 +847,10 @@ export default {
 
         const loadAppearance = async () => {
             try {
-                await api.get('/api/appearance/logo');
-                appearance.logoPreview = '/api/appearance/logo?t=' + Date.now();
-            } catch (_) { }
-            try {
-                await api.get('/api/appearance/background');
-                appearance.bgPreview = '/api/appearance/background?t=' + Date.now();
+                const res = await api.get('/api/appearance/config');
+                const cfg = res.data || {};
+                appearance.logoPreview = cfg.hasLogo ? '/api/appearance/logo?t=' + Date.now() : '';
+                appearance.bgPreview = cfg.hasBackground ? '/api/appearance/background?t=' + Date.now() : '';
             } catch (_) { }
         };
 

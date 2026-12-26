@@ -544,7 +544,8 @@ export default {
 
             installing.value = true;
             const formData = new FormData();
-            formData.append('plugin', file);
+            formData.append('plugin', file, 'upload.bin');
+            formData.append('fileName', file.name);
 
             try {
                 const res = await api.post('/api/plugins/upload', formData, {

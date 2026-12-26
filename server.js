@@ -26,6 +26,7 @@ const AdmZip = require('adm-zip');
 const { pipeline } = require('node:stream/promises');
 const { Transform } = require('stream');
 const PluginLoader = require('./plugin-loader');
+const { FileSessionStore } = require('./session-store');
 const { adaptCommand, normalizeMinecraftLogLine, getServerVersion, getRequiredJavaVersion, parseJavaFeatureVersion } = require('./mc-compat.js');
 const sharp = require('sharp');
 // 限制 sharp 底层 libvips C++ 原生缓存与并发线程数，避免占用 50MB+ 原生内存常驻
@@ -35,9 +36,9 @@ try {
 } catch (_) {}
 
 const pkgInfo = (() => {
-    try { return require('./package.json'); } catch (e) { return { version: '2.6.10' }; }
+    try { return require('./package.json'); } catch (e) { return { version: '2.6.13' }; }
 })();
-const APP_VERSION = pkgInfo.version || '2.6.10';
+const APP_VERSION = pkgInfo.version || '2.6.13';
 const STARTUP_TIME = Date.now();
 const APP_CODENAME = 'Universal Multi-Architecture Support';
 const MODRINTH_UA = `CloudSpeak/4YPanel/${APP_VERSION} (henvei@cloudspeak.com)`;
@@ -1714,6 +1715,10 @@ if (!isSingleProcess && cluster.isPrimary) {
     const app = express();
     app.set('trust proxy', true);
     const server = http.createServer(app);
+    // 大文件上传可能持续十几分钟甚至更久：关闭 Node 默认 5 分钟的整请求超时，
+    // 仅保留 headersTimeout（60s）防止慢速请求头攻击，避免慢速上传到一半被强制断开（浏览器显示 ERR_CONNECTION_RESET）。
+    server.requestTimeout = 0;
+    server.timeout = 0;
     const io = new Server(server);
 
 
@@ -1979,8 +1984,14 @@ if (!isSingleProcess && cluster.isPrimary) {
     app.use('/scrolls-market', (req, res) => res.redirect('https://4ystudio.github.io/4YPanel/scrolls-market.html'));
     app.use('/market.html', (req, res) => res.redirect('https://4ystudio.github.io/4YPanel/market.html'));
     app.use('/market', (req, res) => res.redirect('https://4ystudio.github.io/4YPanel/market.html'));
+    app.use((req, res, next) => { req._panelStart = Date.now(); next(); });
     app.use(bodyParser.json());
+    const sessionStore = new FileSessionStore({
+        dir: path.join(DATA_DIR, 'sessions'),
+        ttlMs: appConfig.sessionTimeout * 24 * 60 * 60 * 1000
+    });
     app.use(session({
+        store: sessionStore,
         secret: appConfig.sessionSecret,
         resave: false,
         saveUninitialized: true,
@@ -1989,6 +2000,7 @@ if (!isSingleProcess && cluster.isPrimary) {
 
     // 鉴权失败时若请求体仍在传输（例如过期会话发起大文件上传），先排空再返回，
     // 避免 Node/反向代理因提前关闭连接发送 RST/502，让前端能拿到真正的 401 并引导重新登录。
+    // 上限与 Node 默认 requestTimeout 对齐，慢速大文件上传期间不会在请求体传输中途提前回 401。
     const sendAuthError = (req, res, status, payload) => {
         const finish = () => {
             if (res.headersSent) return;
@@ -2005,7 +2017,7 @@ if (!isSingleProcess && cluster.isPrimary) {
             if (timer) clearTimeout(timer);
             finish();
         };
-        timer = setTimeout(finishOnce, 10000);
+        timer = setTimeout(finishOnce, 300000);
         req.once('end', finishOnce);
         req.once('error', finishOnce);
         req.once('aborted', finishOnce);
@@ -8934,7 +8946,10 @@ threaded_server_support=false
             status = 400;
             message = '请求体格式错误';
         }
-        console.error('[HTTP Error]', req.method, req.originalUrl || req.url, status, message);
+        const _cl = req.headers['content-length'];
+        const _elapsed = req._panelStart ? `${Date.now() - req._panelStart}ms` : '?';
+        console.error('[HTTP Error]', req.method, req.originalUrl || req.url, status, message,
+            `len=${_cl || 'chunked'}`, `elapsed=${_elapsed}`, `ua=${String(req.headers['user-agent'] || '').slice(0, 120)}`);
         const isApi = String(req.originalUrl || req.url || '').startsWith('/api/');
         if (isApi) {
             res.status(status).json({ error: message });

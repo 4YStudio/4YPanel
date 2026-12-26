@@ -318,8 +318,8 @@ export const waitForPanel = (targetPort = null) => {
     });
 };
 
-const CHUNK_SIZE = 10 * 1024 * 1024;
-const LARGE_FILE_THRESHOLD = 100 * 1024 * 1024;
+const CHUNK_SIZE = 5 * 1024 * 1024;
+const LARGE_FILE_THRESHOLD = 5 * 1024 * 1024;
 
 export const uploadFileWithChunk = async (file, options = {}) => {
     const {

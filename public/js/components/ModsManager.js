@@ -989,7 +989,8 @@ export default {
                         
                         store.task.fileName = item.relativePath;
                         const fd = new FormData();
-                        fd.append('files', item.file, item.relativePath);
+                        // 中性 multipart 文件名，规避 Chrome 对真实 .jar 内容 + .jar 文件名的上传中断；真实文件名由 fileNames 提供。
+                        fd.append('files', item.file, 'upload.bin');
                         fd.append('path', extensionDir.value);
                         fd.append('fileNames', JSON.stringify([item.relativePath]));
 

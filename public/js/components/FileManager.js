@@ -1311,31 +1311,31 @@ export default {
                 const largeFiles = filesToUpload.filter(e => isLargeFile(e.file));
 
                 if (smallFiles.length) {
-                    const fd = new FormData();
-                    const fileNames = [];
+                    // 逐个上传小文件：避免批量选择/文件夹上传时把所有文件塞进一个超大 multipart 请求，
+                    // 导致耗时过长被网络/代理/浏览器中断；每个文件也独立显示进度。
                     for (const e of smallFiles) {
-                        fd.append('files', e.file, e.relativePath);
-                        fileNames.push(e.relativePath);
-                    }
-                    fd.append('path', currentPath.value);
-                    fd.append('fileNames', JSON.stringify(fileNames));
-                    const smallTotal = smallFiles.reduce((s, e) => s + e.file.size, 0);
-                    
-                    const displayNames = fileNames.length === 1 ? fileNames[0] : `批量上传 ${fileNames.length} 个文件`;
-                    store.task.fileName = displayNames;
+                        if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+                        store.task.fileName = e.relativePath;
+                        const fd = new FormData();
+                        // 使用中性 multipart 文件名：Chrome 对「真实 jar/zip 内容 + .jar 原名」会在发送请求体时中断连接（ERR_CONNECTION_RESET）；
+                        // 服务端以 fileNames 字段中的真实相对路径保存，不依赖 multipart 文件名。
+                        fd.append('files', e.file, 'upload.bin');
+                        fd.append('path', currentPath.value);
+                        fd.append('fileNames', JSON.stringify([e.relativePath]));
 
-                    await api.post('/api/files/upload', fd, {
-                        signal: controller.signal,
-                        onUploadProgress: (p) => {
-                            if (p.total) {
-                                updateProgress(p.loaded, displayNames);
+                        await api.post('/api/files/upload', fd, {
+                            signal: controller.signal,
+                            onUploadProgress: (p) => {
+                                if (p.total) {
+                                    updateProgress(p.loaded, e.relativePath);
+                                }
                             }
-                        }
-                    });
-                    uploadedSize += smallTotal;
-                    lastTime = Date.now();
-                    lastLoaded = uploadedSize;
-                    store.task.processedSize = uploadedSize;
+                        });
+                        uploadedSize += e.file.size;
+                        lastTime = Date.now();
+                        lastLoaded = uploadedSize;
+                        store.task.processedSize = uploadedSize;
+                    }
                 }
 
                 for (const entry of largeFiles) {

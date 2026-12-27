@@ -1089,18 +1089,22 @@ class PluginLoader {
 
     notifyLogHandlers(instanceId, msg) {
         if (!this._logHandlers || !this._logHandlers.length) return;
-        // 去掉 stdout 行尾换行，避免插件使用 `...$` 正则匹配日志时因末尾 \n 失效
-        const normalized = normalizeMinecraftLogLine(msg).replace(/\r?\n+$/, '');
-        for (const { pluginId, handler } of this._logHandlers) {
-            try {
-                const ret = handler(instanceId, normalized);
-                if (ret && typeof ret.catch === 'function') {
-                    ret.catch(err => {
-                        try { this._recordPluginError(pluginId, 'onLog', err); } catch (_) {}
-                    });
+        // 一个 stdout 数据块可能包含多行输出（例如 26.x 会把多条命令回包合并在同一块里），
+        // 按行分发并去掉行尾换行，避免插件使用 `...$` 正则匹配日志时漏行或因末尾 \n 失效。
+        const normalized = normalizeMinecraftLogLine(msg);
+        const lines = normalized.split(/\r?\n/).map(l => l.trimEnd()).filter(Boolean);
+        for (const line of lines) {
+            for (const { pluginId, handler } of this._logHandlers) {
+                try {
+                    const ret = handler(instanceId, line);
+                    if (ret && typeof ret.catch === 'function') {
+                        ret.catch(err => {
+                            try { this._recordPluginError(pluginId, 'onLog', err); } catch (_) {}
+                        });
+                    }
+                } catch (err) {
+                    try { this._recordPluginError(pluginId, 'onLog', err); } catch (_) {}
                 }
-            } catch (err) {
-                try { this._recordPluginError(pluginId, 'onLog', err); } catch (_) {}
             }
         }
     }

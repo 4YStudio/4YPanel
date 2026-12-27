@@ -179,7 +179,7 @@
             "zh": "阵亡坐标私信守护",
             "en": "Death Coordinates"
         },
-        "version": "1.0.1",
+        "version": "1.0.2",
         "author": "4YStudio",
         "description": {
             "zh": "玩家阵亡时自动查询阵亡位置与维度，通过私信发送阵亡坐标、死因和回程提示，并在 ActionBar 显示阵亡记录。",
@@ -202,7 +202,7 @@
                 "description": "复活后通过屏幕下方 ActionBar 持续提示阵亡记录"
             }
         },
-        "fileSize": 2231,
+        "fileSize": 2873,
         "downloadUrl": "./scrolls_shop/death-coords.zip"
     },
     {
@@ -346,6 +346,66 @@
         },
         "fileSize": 3037,
         "downloadUrl": "./scrolls_shop/health-guardian.zip"
+    },
+    {
+        "id": "player-milestones",
+        "name": {
+            "zh": "玩家冒险里程碑",
+            "en": "Player Milestones"
+        },
+        "version": "1.0.0",
+        "author": "4YStudio",
+        "description": {
+            "zh": "记录每位玩家的累计在线时长、移动距离、挖掘方块、击杀生物与阵亡次数；达到里程碑时全服广播庆祝，并支持 !stats / !milestones 查询个人数据与下一目标。",
+            "en": "Tracks each player's playtime, distance travelled, blocks mined, mobs killed and deaths; broadcasts server-wide when milestones are reached, plus !stats / !milestones queries."
+        },
+        "category": "utility",
+        "icon": "fa-trophy",
+        "color": "#f59e0b",
+        "configSchema": {
+            "playtimeMilestones": {
+                "type": "text",
+                "title": "在线时长里程碑 (小时，逗号分隔)",
+                "default": "1,3,5,10,20,50,100,200,500"
+            },
+            "distanceMilestones": {
+                "type": "text",
+                "title": "移动距离里程碑 (公里，逗号分隔)",
+                "default": "1,3,5,10,25,50,100,250,500,1000"
+            },
+            "miningMilestones": {
+                "type": "text",
+                "title": "挖掘方块里程碑 (个，逗号分隔)",
+                "default": "100,500,2000,5000,10000,25000,50000,100000"
+            },
+            "killMilestones": {
+                "type": "text",
+                "title": "击杀生物里程碑 (只，逗号分隔)",
+                "default": "50,200,500,1000,5000,10000"
+            },
+            "deathMilestones": {
+                "type": "text",
+                "title": "阵亡次数里程碑 (次，逗号分隔)",
+                "default": "10,25,50,100,250"
+            },
+            "broadcastTitle": {
+                "type": "boolean",
+                "title": "里程碑全服标题庆祝",
+                "default": true
+            },
+            "milestoneSound": {
+                "type": "boolean",
+                "title": "里程碑播放升级音效",
+                "default": true
+            },
+            "enableChatCommand": {
+                "type": "boolean",
+                "title": "启用 !stats / !milestones 聊天查询",
+                "default": true
+            }
+        },
+        "fileSize": 7443,
+        "downloadUrl": "./scrolls_shop/player-milestones.zip"
     },
     {
         "id": "safe-world",

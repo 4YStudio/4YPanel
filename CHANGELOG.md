@@ -1,5 +1,31 @@
 # 4YPanel 更新日志
 
+## [2.6.15] - 2026-12-27
+
+- **新增官方卷轴「玩家冒险里程碑」（`player-milestones` v1.0.0）**：
+  - 持久化记录每位玩家的累计在线时长、移动距离、挖掘方块数、击杀生物数、阵亡次数与会话次数；
+  - 在线时长实时累计并定期落盘；移动距离每 5 秒通过 `data get entity <player> Pos / Dimension` 采样累计（自动忽略维度切换与超远传送跳变）；
+  - 挖掘/击杀/阵亡数据兼容原版统计文件：支持 26.x `world/players/stats/<uuid>.json` 与旧版 `world/stats/<uuid>.json`，首次读取作为历史基线静默同步，不会补发刷屏；
+  - 默认里程碑：在线时长 1/3/5/10/20/50/100/200/500 小时，移动距离 1/3/5/10/25/50/100/250/500/1000 公里，挖掘 100/500/2千/5千/1万/2.5万/5万/10万 方块，击杀 50/200/500/1千/5千/1万 生物，阵亡 10/25/50/100/250 次；全部可在卷轴配置中自定义；
+  - 达成里程碑时全服广播、可选的屏幕标题庆祝与升级音效；
+  - 支持聊天指令 `!stats` / `!mydata` 查看个人冒险档案，`!milestones` / `!里程碑` 查看下一目标；
+  - 已打包至 `docs/scrolls_shop/player-milestones.zip` 并更新卷轴商店索引 `scrolls.json`。
+- **版本更新**：由 `2.6.14` 提升至 `2.6.15`。
+
+## [2.6.14] - 2026-12-26
+
+- **修复 26.x 阵亡坐标卷轴不显示死亡坐标的问题**：
+  - 根因：26.x 控制台常把 `/data get entity` 的 `Pos` 与 `Dimension` 两条回包合并在同一个 stdout 数据块里；旧版 `scroll.onLog` 直接收到整个多行数据块，而阵亡坐标卷轴的正则只取最后一行（Dimension），导致 `Pos` 永远解析不到，只能退回「按 F3 确认」提示；
+  - `scroll-engine.js` 的 `onLog` 改为**按行分发**，一个 stdout 数据块包含多行时逐行触发，第三方卷轴按单行正则解析不再漏行；
+  - 重写阵亡坐标卷轴（v1.0.2）：逐行收集 `Pos` / `Dimension` 回包，支持 26.x 的 `System chat:` 前缀、带引号维度输出、`Pos` 与 `Dimension` 在同一数据块/分行/乱序到达；即使维度查询失败，超时后也会用已拿到的坐标发送；等待窗口由 900ms 提高到 1500ms；
+  - 已重新打包 `docs/scrolls_shop/death-coords.zip`（v1.0.2）并更新卷轴商店索引。
+- **其他新版兼容性补强（巡检结果）**：
+  - `plugin-loader.js` 的插件 `api.onLog` 同样改为按行分发，避免第三方插件收到 26.x 合并多行 stdout 数据块时与阵亡坐标卷轴一样漏行；
+  - 死亡消息识别补充 26.4 新版 `didn't want to live ...`（出界自杀）等变体；
+  - `server.properties` 的 `region-file-compression` 下拉选项补入 `none`（26.x 支持 deflate/lz4/none），同步更新中文/英文说明；
+  - 已用真实 26.4 服务端验证：`time query minecraft:day` / `time query time`、`time set day` / `time set 1000` / `time add`、`list`、`gamerule` snake_case 映射、`tellraw`/`title` SNBT 转换、`save-all flush`、`execute`/`data get` 输出归一化、26.x `world/players/data` 玩家背包解析、`fast-sleep` 数据包（pack.mcmeta 与 advancement/function 目录）均工作正常。
+- **版本更新**：由 `2.6.13` 提升至 `2.6.14`。
+
 ## [2.6.13] - 2026-12-26
 
 - **修复 Chrome 上传真实 `.jar` 文件时立即 `net::ERR_CONNECTION_RESET`（服务端 0~2ms `Request aborted`）**：

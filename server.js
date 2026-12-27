@@ -36,9 +36,9 @@ try {
 } catch (_) {}
 
 const pkgInfo = (() => {
-    try { return require('./package.json'); } catch (e) { return { version: '2.6.13' }; }
+    try { return require('./package.json'); } catch (e) { return { version: '2.6.15' }; }
 })();
-const APP_VERSION = pkgInfo.version || '2.6.13';
+const APP_VERSION = pkgInfo.version || '2.6.15';
 const STARTUP_TIME = Date.now();
 const APP_CODENAME = 'Universal Multi-Architecture Support';
 const MODRINTH_UA = `CloudSpeak/4YPanel/${APP_VERSION} (henvei@cloudspeak.com)`;
@@ -8376,7 +8376,7 @@ threaded_server_support=false
         'initial-disabled-packs': { type: 'text' },
         'max-chained-neighbor-updates': { type: 'number' },
         'log-ips': { type: 'boolean' },
-        'region-file-compression': { type: 'select', options: ['deflate', 'lz4'] },
+        'region-file-compression': { type: 'select', options: ['deflate', 'lz4', 'none'] },
         'pause-when-empty-seconds': { type: 'number' },
         'accepts-transfers': { type: 'boolean' },
         'enable-code-of-conduct': { type: 'boolean' },

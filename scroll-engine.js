@@ -930,13 +930,15 @@ class ScrollEngine {
 
         // 统一日志格式：去除 26.x 的 System chat 通道、ANSI 颜色并归一化 time/gamerule 输出
         const normalizedLog = normalizeMinecraftLogLine(logLine);
-
-        // 1. 触发该实例的通用 onLog（同时提供 line 和 raw 字段以最大化兼容第三方脚本）
-        for (const handler of holder.eventListeners.log) {
-            try { handler({ instanceId, line: normalizedLog, raw: normalizedLog }); } catch (e) {}
-        }
-
         const lines = normalizedLog.split(/\r?\n/).map(l => l.trimEnd()).filter(Boolean);
+
+        // 1. 触发该实例的通用 onLog（按行分发：一个 stdout 数据块可能包含多行输出，
+        // 例如 26.x 会把 Pos 与 Dimension 两条 data get 回包合并在同一数据块中）
+        for (const line of lines) {
+            for (const handler of holder.eventListeners.log) {
+                try { handler({ instanceId, line, raw: line }); } catch (e) {}
+            }
+        }
         const extractBody = (line) => {
             // 去掉形如 "[13:00:00] [Server thread/INFO]: " 的日志前缀，保留消息正文
             let body = line.replace(/^.*?\]:\s*/, '');
@@ -972,7 +974,7 @@ class ScrollEngine {
 
             let player = null;
             let deathReason = null;
-            const deathMatch = body.match(/^([a-zA-Z0-9_.-]+)\s+((?:was\s+|died\b|fell\s+|blew\s+up\b|burned\b|drowned\b|suffocated\b|starved\b|froze\b|hit\s+the\s+ground\b|experienced\s+kinetic\b|walked\s+into\b|tried\s+to\s+swim\b|discovered\s+the\s+floor\b|withered\b|succumbed\b|went\s+up\s+in\s+flames\b|went\s+off\s+with\s+a\s+bang\b|left\s+the\s+confines\b|squished\b|pricked\b|poked\b|crammed\b|roasted\b|frozen\b|speared\b|pummeled\b|squashed\b|skewered\b|obliterated\b|stung\b|struck\b|smote\b|slain\b|killed\b|crashed\b|dehydrated\b).*)$/i);
+            const deathMatch = body.match(/^([a-zA-Z0-9_.-]+)\s+((?:was\s+|died\b|fell\s+|blew\s+up\b|burned\b|drowned\b|suffocated\b|starved\b|froze\b|hit\s+the\s+ground\b|experienced\s+kinetic\b|walked\s+into\b|tried\s+to\s+swim\b|discovered\s+the\s+floor\b|withered\b|succumbed\b|went\s+up\s+in\s+flames\b|went\s+off\s+with\s+a\s+bang\b|left\s+the\s+confines\b|squished\b|pricked\b|poked\b|crammed\b|roasted\b|frozen\b|speared\b|pummeled\b|squashed\b|skewered\b|obliterated\b|stung\b|struck\b|smote\b|slain\b|killed\b|crashed\b|dehydrated\b|didn't\s+want\s+to\s+live\b).*)$/i);
             if (deathMatch) {
                 player = deathMatch[1];
                 deathReason = deathMatch[2].trim();

@@ -108,7 +108,7 @@ const PROPERTY_DESCRIPTIONS = {
     'initial-disabled-packs': { zh: '创建新世界时默认禁用的数据包列表。', en: 'Data packs disabled by default when creating a new world.' },
     'max-chained-neighbor-updates': { zh: '连锁方块更新最大数量，用于防止红石等造成无限递归更新。', en: 'Maximum chained neighbor updates to prevent runaway block updates.' },
     'log-ips': { zh: '是否在服务器日志中记录玩家 IP 地址。', en: 'Log player IP addresses in the server log.' },
-    'region-file-compression': { zh: '区域文件压缩格式：deflate 或 lz4。修改只影响新保存的区块。', en: 'Region file compression: deflate or lz4. Affects newly saved chunks.' },
+    'region-file-compression': { zh: '区域文件压缩格式：deflate、lz4 或 none（26.x 支持 none）。修改只影响新保存的区块。', en: 'Region file compression: deflate, lz4 or none (26.x supports none). Affects newly saved chunks.' },
     'pause-when-empty-seconds': { zh: '无人在线多少秒后暂停服务器，0 表示不自动暂停。', en: 'Seconds without players before pausing the server; 0 disables.' },
     'accepts-transfers': { zh: '是否接受从其他服务器转移过来的玩家。', en: 'Accept players transferred from other servers.' },
     'enable-code-of-conduct': { zh: '是否启用行为准则提示/检查。', en: 'Enable code-of-conduct acknowledgement.' },

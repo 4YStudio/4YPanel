@@ -13,7 +13,8 @@ const path = require('path');
 const AdmZip = require('adm-zip');
 const multer = require('multer');
 const axios = require('axios');
-const { adaptCommand, normalizeMinecraftLogLine, getServerVersion } = require('./mc-compat.js');
+const { adaptCommand, normalizeMinecraftLogLine, getServerVersion, isModernMcVersion } = require('./mc-compat.js');
+const crypto = require('crypto');
 
 function sanitizeScrollId(raw) {
     if (typeof raw !== 'string') return null;
@@ -324,7 +325,10 @@ class ScrollEngine {
                 instanceId: iid,
                 scrollsDir,
                 storageDir,
+                scrollDataDir: path.join(scrollsDir, '.data'),
                 scrolls: new Map(),
+                services: new Map(),
+                commandCooldowns: new Map(),
                 // 是否由面板下发过 gamerule sendCommandFeedback false（用于安全恢复）
                 commandFeedbackSilenced: false,
                 eventListeners: {
@@ -338,6 +342,7 @@ class ScrollEngine {
                     serverStop: new Set()
                 }
             });
+            try { fs.mkdirSync(path.join(scrollsDir, '.data'), { recursive: true }); } catch (_) {}
         }
         return this.instanceHolders.get(iid);
     }
@@ -522,7 +527,8 @@ class ScrollEngine {
             context,
             entryPath,
             timers: new Set(),
-            listeners: []
+            listeners: [],
+            commands: []
         };
 
         holder.scrolls.set(scrollId, record);
@@ -541,6 +547,7 @@ class ScrollEngine {
                         record.exports = scrollExports;
                     }
                     record.active = true;
+                    record.loadedAt = Date.now();
                     const displayName = typeof manifest.name === 'object' ? (manifest.name.zh || manifest.name.en || scrollId) : (manifest.name || scrollId);
                     console.log(`[ScrollEngine:${instanceId}] 卷轴 [${displayName}] 已成功激活`);
                 }
@@ -616,6 +623,13 @@ class ScrollEngine {
             record.listeners = [];
         }
 
+        // 3. 清理该卷轴注册的跨卷轴服务
+        if (holder.services) {
+            for (const [serviceName, entry] of Array.from(holder.services.entries())) {
+                if (entry && entry.owner === scrollId) holder.services.delete(serviceName);
+            }
+        }
+
         record.active = false;
         holder.scrolls.delete(scrollId);
     }
@@ -644,8 +658,17 @@ class ScrollEngine {
         const recordTimers = () => holder.scrolls.get(scrollId)?.timers;
         const recordListeners = () => holder.scrolls.get(scrollId)?.listeners;
 
-        // 独立存储文件: instances/<instanceId>/scrolls/.storage/<scrollId>.json
-        const storageFile = path.join(holder.storageDir, `${scrollId}.json`);
+        // 每个卷轴独立数据文件夹: instances/<instanceId>/scrolls/.data/<scrollId>/
+        const scrollDataDir = path.join(holder.scrollDataDir, scrollId);
+        try { fs.mkdirSync(scrollDataDir, { recursive: true }); } catch (_) {}
+        const legacyStorageFile = path.join(holder.storageDir, `${scrollId}.json`);
+        const storageFile = path.join(scrollDataDir, 'storage.json');
+        if (!fs.existsSync(storageFile) && fs.existsSync(legacyStorageFile)) {
+            try {
+                fs.copyFileSync(legacyStorageFile, storageFile);
+                try { fs.unlinkSync(legacyStorageFile); } catch (_) {}
+            } catch (_) {}
+        }
         let storageCache = null;
 
         const loadStorage = () => {
@@ -664,7 +687,7 @@ class ScrollEngine {
 
         const saveStorage = () => {
             try {
-                fs.mkdirSync(path.dirname(storageFile), { recursive: true });
+                fs.mkdirSync(scrollDataDir, { recursive: true });
                 const tmpFile = `${storageFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
                 fs.writeFileSync(tmpFile, JSON.stringify(storageCache || {}, null, 2), 'utf8');
                 fs.renameSync(tmpFile, storageFile);
@@ -685,10 +708,22 @@ class ScrollEngine {
         const logHandlerError = (event, err) => {
             const message = err && err.stack ? err.stack : (err && err.message ? err.message : String(err));
             console.error(`[Scroll:${instanceId}:${scrollId}] 事件 ${event} 处理器异常:`, err);
+            const rec = holder.scrolls.get(scrollId);
+            if (rec) rec.lastError = { where: String(event || ''), message: String(err && err.message ? err.message : message).slice(0, 500), time: Date.now() };
             if (self.appendLog) {
                 const name = (manifest && (manifest.name?.zh || manifest.name)) || scrollId;
                 self.appendLog(instanceId, `[卷轴:${name}] [错误] ${event} 处理器异常: ${message}\n`);
             }
+        };
+
+        // 能力声明门禁：清单未声明 permissions 时保持旧卷轴完全兼容（全部允许）；
+        // 一旦声明了 permissions 数组，则只允许使用其中声明的能力（支持通配符 '*'）。
+        const declaredPermissions = Array.isArray(manifest.permissions) ? manifest.permissions.map(String) : null;
+        const hasCapability = (cap) => !declaredPermissions || declaredPermissions.includes('*') || declaredPermissions.includes(cap);
+        const guardCapability = (cap, methodName, fallback) => {
+            if (hasCapability(cap)) return { ok: true };
+            logHandlerError('permission', new Error(`卷轴未声明权限 "${cap}"，调用 ${methodName} 被拒绝`));
+            return { ok: false, value: fallback };
         };
 
         const addListener = (event, handler) => {
@@ -711,11 +746,219 @@ class ScrollEngine {
             };
         };
 
-        return {
+        const addRegisteredCommand = (entry) => {
+            if (!entry) return;
+            const record = holder.scrolls.get(scrollId);
+            if (!record) return;
+            let command = '';
+            let description = '';
+            let usage = '';
+            let aliases = [];
+            let handler = null;
+            let adminOnly = false;
+            let hidden = false;
+            let cooldown = 0;
+            if (typeof entry === 'string') {
+                command = entry.trim();
+            } else if (typeof entry === 'object') {
+                const rawCmd = entry.command ?? entry.name ?? entry.cmd ?? '';
+                command = typeof rawCmd === 'string' ? rawCmd.trim() : '';
+                description = entry.description ?? entry.desc ?? entry.help ?? '';
+                usage = entry.usage ?? '';
+                if (Array.isArray(entry.aliases)) aliases = entry.aliases.filter(a => typeof a === 'string' && a.trim()).map(a => a.trim());
+                else if (typeof entry.aliases === 'string') aliases = entry.aliases.split(/[,，\s]+/).filter(Boolean);
+                handler = typeof entry.handler === 'function' ? entry.handler : null;
+                adminOnly = entry.adminOnly === true || entry.opOnly === true;
+                hidden = entry.hidden === true;
+                const cd = Number(entry.cooldown);
+                cooldown = Number.isFinite(cd) && cd > 0 ? cd : 0;
+            }
+            if (!command && aliases.length) command = aliases.shift();
+            if (!command) return;
+            if (!command.startsWith('!') && !command.startsWith('/')) command = '!' + command;
+            usage = String(usage || command).trim();
+            description = String(description || '').trim();
+            aliases = Array.from(new Set(aliases.filter(a => a && a !== command)));
+            if (!Array.isArray(record.commands)) record.commands = [];
+            const exists = record.commands.find(c => c.command.toLowerCase() === command.toLowerCase());
+            if (exists) {
+                exists.description = description || exists.description;
+                exists.usage = usage || exists.usage;
+                exists.aliases = Array.from(new Set([...(exists.aliases || []), ...aliases])).filter(a => a.toLowerCase() !== command.toLowerCase());
+                if (handler) exists.handler = handler;
+                if (adminOnly) exists.adminOnly = true;
+                if (hidden) exists.hidden = true;
+                if (cooldown) exists.cooldown = cooldown;
+                return;
+            }
+            record.commands.push({ command, aliases, usage, description, handler, adminOnly, hidden, cooldown });
+        };
+
+        const atomicWriteJson = (file, value) => {
+            try {
+                fs.mkdirSync(path.dirname(file), { recursive: true });
+                const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+                fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8');
+                fs.renameSync(tmp, file);
+                return true;
+            } catch (e) {
+                logHandlerError('storage', e);
+                return false;
+            }
+        };
+
+        const resolveDataPath = (relative) => {
+            const rel = String(relative == null ? '' : relative).replace(/\0/g, '');
+            const target = path.resolve(scrollDataDir, rel);
+            if (!isPathWithin(target, scrollDataDir, true)) throw new Error('禁止访问数据目录之外的路径');
+            return target;
+        };
+
+        const loadUsercacheList = () => {
+            try {
+                const p = path.join(self.resolveInstanceDir(instanceId), 'usercache.json');
+                if (!fs.existsSync(p)) return [];
+                const arr = JSON.parse(fs.readFileSync(p, 'utf8'));
+                return Array.isArray(arr) ? arr : [];
+            } catch (_) { return []; }
+        };
+        const resolveProfileKey = (player) => {
+            const raw = String(player == null ? '' : player).trim();
+            if (!raw) return 'name:';
+            if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)) return 'uuid:' + raw.toLowerCase();
+            const hit = loadUsercacheList().find(it => it && it.name && String(it.name).toLowerCase() === raw.toLowerCase());
+            if (hit && hit.uuid) return 'uuid:' + String(hit.uuid).toLowerCase();
+            return 'name:' + raw.toLowerCase();
+        };
+
+        // 实例级跨卷轴共享玩家档案文件: instances/<id>/scrolls/.data/profiles.json
+        const profilesFile = path.join(holder.scrollsDir, '.data', 'profiles.json');
+        const loadProfilesCache = () => {
+            if (holder._profilesCache && typeof holder._profilesCache === 'object') return holder._profilesCache;
+            try {
+                const data = fs.existsSync(profilesFile) ? JSON.parse(fs.readFileSync(profilesFile, 'utf8')) : {};
+                holder._profilesCache = (data && typeof data === 'object' && !Array.isArray(data)) ? data : {};
+            } catch (_) { holder._profilesCache = {}; }
+            return holder._profilesCache;
+        };
+        const saveProfilesCache = () => atomicWriteJson(profilesFile, loadProfilesCache());
+        const cloneProfile = (p) => {
+            try { return JSON.parse(JSON.stringify(p)); } catch (_) { return { ...p }; }
+        };
+        const resolveExistingProfile = (player) => {
+            const profiles = loadProfilesCache();
+            const raw = String(player == null ? '' : player).trim();
+            const key = resolveProfileKey(raw);
+            if (profiles[key]) return { key, profile: profiles[key] };
+            const lower = raw.toLowerCase();
+            for (const [k, p] of Object.entries(profiles)) {
+                if (p && ((p.name && String(p.name).toLowerCase() === lower) || (p.uuid && String(p.uuid).toLowerCase() === lower))) {
+                    return { key: k, profile: p };
+                }
+            }
+            return { key, profile: null };
+        };
+
+        // 实例级跨卷轴共享键值存储
+        const sharedStorageFile = path.join(holder.scrollsDir, '.data', 'shared.json');
+        const loadSharedCache = () => {
+            if (holder._sharedStorageCache && typeof holder._sharedStorageCache === 'object') return holder._sharedStorageCache;
+            try {
+                const data = fs.existsSync(sharedStorageFile) ? JSON.parse(fs.readFileSync(sharedStorageFile, 'utf8')) : {};
+                holder._sharedStorageCache = (data && typeof data === 'object' && !Array.isArray(data)) ? data : {};
+            } catch (_) { holder._sharedStorageCache = {}; }
+            return holder._sharedStorageCache;
+        };
+        const saveSharedCache = () => atomicWriteJson(sharedStorageFile, loadSharedCache());
+
+        // Cron 解析（5 段: 分 时 日 月 周；支持 * , - /）
+        const matchCronField = (field, value, min, max) => {
+            const f = String(field || '*').trim();
+            if (!f) return true;
+            for (const part of f.split(',')) {
+                let range = part, step = 1;
+                if (range.includes('/')) {
+                    const [r, s] = range.split('/');
+                    range = r; step = Math.max(1, parseInt(s, 10) || 1);
+                }
+                let lo, hi;
+                if (range === '*') { lo = min; hi = max; }
+                else if (range.includes('-')) {
+                    const [a, b] = range.split('-').map(v => parseInt(v, 10));
+                    lo = Number.isFinite(a) ? a : min; hi = Number.isFinite(b) ? b : max;
+                } else {
+                    lo = hi = parseInt(range, 10);
+                }
+                if (!Number.isFinite(lo) || !Number.isFinite(hi)) return false;
+                if (value >= lo && value <= hi && ((value - lo) % step === 0)) return true;
+            }
+            return false;
+        };
+        const cronMatches = (expr, date) => {
+            const parts = String(expr || '').trim().split(/\s+/);
+            if (parts.length !== 5) return false;
+            return matchCronField(parts[0], date.getMinutes(), 0, 59)
+                && matchCronField(parts[1], date.getHours(), 0, 23)
+                && matchCronField(parts[2], date.getDate(), 1, 31)
+                && matchCronField(parts[3], date.getMonth() + 1, 1, 12)
+                && matchCronField(parts[4], date.getDay(), 0, 6);
+        };
+
+        const httpAllowed = (urlStr) => {
+            try {
+                const u = new URL(String(urlStr));
+                if (!['http:', 'https:'].includes(u.protocol)) return false;
+                const allowedHosts = manifest.allowedHosts;
+                if (Array.isArray(allowedHosts) && allowedHosts.length > 0) {
+                    const host = u.hostname.toLowerCase();
+                    return allowedHosts.some(a => {
+                        const h = String(a || '').trim().toLowerCase().replace(/^\./, '');
+                        return h && (host === h || host.endsWith('.' + h));
+                    });
+                }
+                return true;
+            } catch (_) { return false; }
+        };
+        const httpRequest = async (method, urlStr, dataOrOptions, maybeOptions) => {
+            let data = dataOrOptions;
+            let options = maybeOptions || {};
+            if (method === 'GET' || method === 'DELETE') {
+                options = dataOrOptions || {};
+                data = undefined;
+            }
+            if (!httpAllowed(urlStr)) throw new Error('HTTP 请求目标不在允许的域名范围内');
+            const { timeout = 8000, headers = {}, maxRedirects = 3, ...rest } = options || {};
+            return axios({
+                method,
+                url: urlStr,
+                data,
+                headers,
+                timeout: Math.max(500, Math.min(30000, Number(timeout) || 8000)),
+                maxRedirects,
+                ...rest
+            });
+        };
+
+        const ctx = {
             id: scrollId,
             instanceId,
             manifest,
             config: manifest.config || {},
+            // 每个卷轴独立的可读写数据文件夹（更新/重装卷轴不会丢失）
+            dataDir: scrollDataDir,
+            getDataDir: () => scrollDataDir,
+            dataPath: (relative) => resolveDataPath(relative),
+            storageFile,
+
+            // 注册 /help 中展示的聊天指令（可被 !help 自动汇总）
+            registerCommand: (command, description = '', options = {}) => {
+                if (command && typeof command === 'object') return addRegisteredCommand(command);
+                return addRegisteredCommand({ command, description, ...(options || {}) });
+            },
+            registerCommands: (list) => {
+                if (!Array.isArray(list)) return;
+                for (const item of list) addRegisteredCommand(item);
+            },
 
             logger: {
                 info: (...args) => {
@@ -821,6 +1064,14 @@ class ScrollEngine {
                 return !!(state && state.status === 'running' && state.process);
             },
 
+            // 获取当前实例在线玩家列表（与面板状态同步）
+            getOnlinePlayers: (targetInstanceId) => {
+                const iid = targetInstanceId || instanceId;
+                const state = self.instancesState ? (self.instancesState.get ? self.instancesState.get(iid) : self.instancesState[iid]) : null;
+                if (!state || !state.onlinePlayers) return [];
+                try { return Array.from(state.onlinePlayers); } catch (_) { return []; }
+            },
+
             // 静默控制台指令回显，避免卷轴与后台任务向游戏客户端聊天栏广播 [Server: ...]
             silenceCommandFeedback: (targetInstanceId) => {
                 const iid = targetInstanceId || instanceId;
@@ -897,8 +1148,249 @@ class ScrollEngine {
                     storageCache = {};
                     saveStorage();
                 }
+            },
+
+            // 实例级跨卷轴共享存储
+            sharedStorage: {
+                get: (key, defaultValue) => {
+                    const cache = loadSharedCache();
+                    return cache[key] !== undefined ? cache[key] : defaultValue;
+                },
+                set: (key, value) => {
+                    const cache = loadSharedCache();
+                    cache[key] = value;
+                    saveSharedCache();
+                },
+                delete: (key) => {
+                    const cache = loadSharedCache();
+                    delete cache[key];
+                    saveSharedCache();
+                },
+                has: (key) => Object.prototype.hasOwnProperty.call(loadSharedCache(), key),
+                keys: () => Object.keys(loadSharedCache()),
+                getAll: () => ({ ...loadSharedCache() }),
+                clear: () => {
+                    holder._sharedStorageCache = {};
+                    saveSharedCache();
+                }
+            },
+
+            // 跨卷轴共享玩家档案（按 UUID 优先，历史数据/离线兼容名字）
+            playerData: {
+                keyOf: (player) => resolveProfileKey(player),
+                get: (player) => {
+                    const { profile } = resolveExistingProfile(player);
+                    return profile ? cloneProfile(profile) : null;
+                },
+                set: (player, patch = {}) => {
+                    const profiles = loadProfilesCache();
+                    const { key, profile } = resolveExistingProfile(player);
+                    const rawName = String(player || '').trim();
+                    const now = Date.now();
+                    const base = profile || { createdAt: now };
+                    if (!base.name && rawName) base.name = rawName;
+                    if (!base.uuid) {
+                        const k = resolveProfileKey(rawName);
+                        if (k.startsWith('uuid:')) base.uuid = k.slice(5);
+                    }
+                    Object.assign(base, patch || {});
+                    if (!base.name && rawName) base.name = rawName;
+                    base.updatedAt = now;
+                    profiles[key] = base;
+                    saveProfilesCache();
+                    return cloneProfile(base);
+                },
+                add: (player, field, delta = 1) => {
+                    if (!field) return 0;
+                    const profiles = loadProfilesCache();
+                    const { key, profile } = resolveExistingProfile(player);
+                    const rawName = String(player || '').trim();
+                    const now = Date.now();
+                    const base = profile || { createdAt: now };
+                    if (!base.name && rawName) base.name = rawName;
+                    if (!base.uuid) {
+                        const k = resolveProfileKey(rawName);
+                        if (k.startsWith('uuid:')) base.uuid = k.slice(5);
+                    }
+                    const next = (Number.isFinite(Number(base[field])) ? Number(base[field]) : 0) + (Number(delta) || 0);
+                    base[field] = next;
+                    base.updatedAt = now;
+                    profiles[key] = base;
+                    saveProfilesCache();
+                    return next;
+                },
+                increment: (player, field, delta = 1) => ctx.playerData.add(player, field, delta),
+                remove: (player) => {
+                    const profiles = loadProfilesCache();
+                    const { key, profile } = resolveExistingProfile(player);
+                    if (!profile) return false;
+                    delete profiles[key];
+                    saveProfilesCache();
+                    return true;
+                },
+                all: () => {
+                    const profiles = loadProfilesCache();
+                    return Object.entries(profiles).map(([key, p]) => ({ key, ...cloneProfile(p) }));
+                },
+                leaderboard: (field, limit = 10) => {
+                    if (!field) return [];
+                    const max = Math.max(1, Math.min(100, Number(limit) || 10));
+                    const profiles = loadProfilesCache();
+                    return Object.entries(profiles)
+                        .map(([key, p]) => ({
+                            key,
+                            name: (p && p.name) || key,
+                            uuid: (p && p.uuid) || null,
+                            value: Number.isFinite(Number(p && p[field])) ? Number(p[field]) : 0,
+                            profile: cloneProfile(p || {})
+                        }))
+                        .sort((a, b) => b.value - a.value)
+                        .slice(0, max);
+                }
+            },
+
+            // 跨卷轴服务总线
+            registerService: (name, service) => {
+                const key = String(name || '').trim();
+                if (!key) throw new Error('registerService 需要服务名');
+                holder.services.set(key, { owner: scrollId, service });
+                return () => {
+                    const cur = holder.services.get(key);
+                    if (cur && cur.owner === scrollId) holder.services.delete(key);
+                };
+            },
+            getService: (name) => {
+                const entry = holder.services.get(String(name || '').trim());
+                return entry ? entry.service : null;
+            },
+            hasService: (name) => holder.services.has(String(name || '').trim()),
+            listServices: () => Array.from(holder.services.keys()),
+
+            // 自定义跨卷轴事件总线
+            onEvent: (eventName, handler) => addListener(String(eventName || 'custom'), handler),
+            emitEvent: (eventName, payload = {}) => {
+                const name = String(eventName || 'custom');
+                const set = holder.eventListeners[name];
+                if (!set) return;
+                for (const handler of set) {
+                    try {
+                        const ret = handler({ instanceId, event: name, ...payload });
+                        if (ret && typeof ret.catch === 'function') ret.catch(err => logHandlerError('event:' + name, err));
+                    } catch (err) { logHandlerError('event:' + name, err); }
+                }
+            },
+
+            // 版本兼容辅助
+            getMcVersion: (targetInstanceId) => {
+                const iid = targetInstanceId || instanceId;
+                const state = self.instancesState ? (self.instancesState.get ? self.instancesState.get(iid) : self.instancesState[iid]) : null;
+                try { return self.getMcVersion(iid, state) || null; } catch (_) { return null; }
+            },
+            isModernVersion: (targetInstanceId) => {
+                const iid = targetInstanceId || instanceId;
+                const state = self.instancesState ? (self.instancesState.get ? self.instancesState.get(iid) : self.instancesState[iid]) : null;
+                try { return isModernMcVersion(self.getMcVersion(iid, state)); } catch (_) { return false; }
+            },
+            adaptCommand: (command, targetInstanceId) => {
+                const iid = targetInstanceId || instanceId;
+                const state = self.instancesState ? (self.instancesState.get ? self.instancesState.get(iid) : self.instancesState[iid]) : null;
+                try { return adaptCommand(command, self.getMcVersion(iid, state)); } catch (_) { return command; }
+            },
+
+            // 简单 Cron 调度（5 段：分 时 日 月 周，支持 * , - /）
+            scheduleCron: (expr, taskFn) => {
+                if (typeof taskFn !== 'function') throw new Error('scroll.scheduleCron 需要一个任务函数');
+                if (String(expr || '').trim().split(/\s+/).length !== 5) throw new Error('无效的 Cron 表达式，需要 5 段');
+                let lastKey = '';
+                const timer = setInterval(() => {
+                    const now = new Date();
+                    const key = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}-${now.getHours()}-${now.getMinutes()}`;
+                    if (key === lastKey) return;
+                    if (!cronMatches(expr, now)) return;
+                    lastKey = key;
+                    try {
+                        const ret = taskFn({ instanceId, date: now });
+                        if (ret && typeof ret.catch === 'function') ret.catch(err => logHandlerError('scheduleCron', err));
+                    } catch (err) { logHandlerError('scheduleCron', err); }
+                }, 15000);
+                const timers = recordTimers();
+                if (timers) timers.add(timer);
+                return () => {
+                    clearInterval(timer);
+                    if (timers) timers.delete(timer);
+                };
+            },
+
+            // HTTP 请求辅助（支持 allowedHosts 白名单）
+            http: {
+                request: (options = {}) => {
+                    const method = String(options.method || 'GET').toUpperCase();
+                    if (method === 'GET' || method === 'DELETE') return httpRequest(method, options.url, options);
+                    return httpRequest(method, options.url, options.data, options);
+                },
+                get: (url, options = {}) => httpRequest('GET', url, options),
+                post: (url, data, options = {}) => httpRequest('POST', url, data, options),
+                delete: (url, options = {}) => httpRequest('DELETE', url, options)
+            },
+
+            // 富文本与分页内置工具
+            sendRichMessage: async (player, component, targetInstanceId) => {
+                const iid = targetInstanceId || instanceId;
+                const target = player || '@a';
+                return self.sendCommand(iid, `tellraw ${target} ${JSON.stringify(component)}`);
+            },
+            sendButton: async (player, label, runCommand, hoverText = '', targetInstanceId) => {
+                const iid = targetInstanceId || instanceId;
+                const component = {
+                    text: String(label || ''),
+                    color: 'aqua',
+                    bold: true,
+                    clickEvent: { action: 'run_command', value: String(runCommand || '') },
+                    hoverEvent: { action: 'show_text', value: String(hoverText || '点击执行') }
+                };
+                return self.sendCommand(iid, `tellraw ${player} ${JSON.stringify(component)}`);
+            },
+            sendPagedMessages: async (player, lines = [], page = 1, pageSize = 8, title = '') => {
+                const list = Array.isArray(lines) ? lines.slice() : [];
+                const size = Math.max(1, Math.min(30, Number(pageSize) || 8));
+                const totalPages = Math.max(1, Math.ceil(list.length / size));
+                const cur = Math.max(1, Math.min(totalPages, Number(page) || 1));
+                if (title) await ctx.sendMessage(player, title);
+                const slice = list.slice((cur - 1) * size, cur * size);
+                for (const line of slice) await ctx.sendMessage(player, line);
+                if (totalPages > 1) await ctx.sendMessage(player, `§7第 ${cur}/${totalPages} 页`);
+                return { page: cur, totalPages, total: list.length };
             }
         };
+
+        // 能力声明门禁包装（仅当 manifest.permissions 明确声明时生效）
+        const wrapCap = (target, key, cap) => {
+            const orig = target && target[key];
+            if (typeof orig !== 'function') return;
+            const isAsync = orig.constructor && orig.constructor.name === 'AsyncFunction';
+            target[key] = (...args) => {
+                const checked = guardCapability(cap, key, undefined);
+                if (!checked.ok) return isAsync ? Promise.resolve(undefined) : undefined;
+                return orig.apply(target, args);
+            };
+        };
+        const capMap = {
+            command: ['sendCommand', 'broadcast', 'sendMessage', 'sendActionBar', 'sendTitle', 'playSound', 'silenceCommandFeedback', 'registerCommand', 'registerCommands', 'sendRichMessage', 'sendButton', 'sendPagedMessages'],
+            storage: ['getDataDir', 'dataPath'],
+            schedule: ['schedule', 'scheduleOnce', 'scheduleCron'],
+            events: ['onPlayerJoin', 'onPlayerQuit', 'onChat', 'onDeath', 'onAdvancement', 'onLog', 'onServerStart', 'onServerStop', 'onEvent', 'emitEvent'],
+            players: ['getOnlinePlayers'],
+            service: ['registerService', 'getService', 'hasService', 'listServices']
+        };
+        for (const [cap, keys] of Object.entries(capMap)) {
+            for (const key of keys) wrapCap(ctx, key, cap);
+        }
+        for (const ns of ['storage', 'sharedStorage', 'playerData']) {
+            const cap = ns === 'playerData' || ns === 'sharedStorage' ? 'storage' : 'storage';
+            for (const key of Object.keys(ctx[ns] || {})) wrapCap(ctx[ns], key, cap);
+        }
+        for (const key of Object.keys(ctx.http || {})) wrapCap(ctx.http, key, 'http');
+        return ctx;
     }
 
     /**
@@ -955,6 +1447,17 @@ class ScrollEngine {
             if (chatMatch) {
                 const player = chatMatch[1];
                 const message = chatMatch[2].trim();
+                if (/^!(?:help|帮助)$/i.test(message)) {
+                    try { this.sendScrollHelp(instanceId, player); } catch (e) {
+                        console.error(`[ScrollEngine:${instanceId}] 发送 !help 失败:`, e);
+                    }
+                    continue;
+                }
+                try {
+                    if (this.dispatchChatCommand(instanceId, player, message, line)) continue;
+                } catch (e) {
+                    console.error(`[ScrollEngine:${instanceId}] 分发聊天指令失败:`, e);
+                }
                 for (const handler of holder.eventListeners.chat) {
                     try { handler({ instanceId, player, message, raw: line }); } catch (e) {}
                 }
@@ -990,6 +1493,201 @@ class ScrollEngine {
                     try { handler({ instanceId, player, deathReason, reason: line.trim(), raw: line }); } catch (e) {}
                 }
             }
+        }
+    }
+
+    /**
+     * 判断玩家是否为 OP（读取实例 ops.json + usercache.json）
+     */
+    isPlayerOp(instanceId, player) {
+        try {
+            const instDir = this.resolveInstanceDir(instanceId);
+            const opsPath = path.join(instDir, 'ops.json');
+            if (!fs.existsSync(opsPath)) return false;
+            const ops = JSON.parse(fs.readFileSync(opsPath, 'utf8'));
+            if (!Array.isArray(ops) || !ops.length) return false;
+            const nameLower = String(player || '').toLowerCase();
+            const uuidSet = new Set(ops.map(o => String(o && o.uuid || '').toLowerCase()).filter(Boolean));
+            let uuid = '';
+            try {
+                const cachePath = path.join(instDir, 'usercache.json');
+                if (fs.existsSync(cachePath)) {
+                    const arr = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+                    const hit = Array.isArray(arr) ? arr.find(x => x && x.name && String(x.name).toLowerCase() === nameLower) : null;
+                    if (hit && hit.uuid) uuid = String(hit.uuid).toLowerCase();
+                }
+            } catch (_) {}
+            return ops.some(o => {
+                if (!o) return false;
+                if (o.uuid && uuid && String(o.uuid).toLowerCase() === uuid) return true;
+                if (o.name && String(o.name).toLowerCase() === nameLower) return true;
+                return false;
+            });
+        } catch (_) { return false; }
+    }
+
+    /**
+     * 统一聊天指令路由：匹配卷轴注册的命令，处理权限/冷却并调用 handler。
+     * 返回 true 表示已由统一路由处理，false 表示交给旧版 onChat 监听器。
+     */
+    dispatchChatCommand(instanceId, player, message, rawLine) {
+        const holder = this.instanceHolders.get(instanceId);
+        if (!holder || !message) return false;
+        const text = String(message).trim();
+        if (!text) return false;
+        const token = text.split(/\s+/)[0];
+        const tokenLower = token.toLowerCase();
+        let matched = null;
+        let matchedRecord = null;
+        for (const [scrollId, record] of holder.scrolls) {
+            if (!record || record.active === false) continue;
+            if (record.manifest && record.manifest.enabled === false) continue;
+            const cmds = Array.isArray(record.commands) ? record.commands : [];
+            for (const cmd of cmds) {
+                if (!cmd || !cmd.command) continue;
+                const names = [cmd.command, ...(Array.isArray(cmd.aliases) ? cmd.aliases : [])];
+                if (names.some(n => String(n || '').toLowerCase() === tokenLower)) {
+                    matched = cmd;
+                    matchedRecord = record;
+                    break;
+                }
+            }
+            if (matched) break;
+        }
+        if (!matched) return false;
+        const scrollName = matchedRecord?.manifest
+            ? (typeof matchedRecord.manifest.name === 'object' ? (matchedRecord.manifest.name.zh || matchedRecord.manifest.name.en || matchedRecord.id) : (matchedRecord.manifest.name || matchedRecord.id))
+            : (matchedRecord?.id || '');
+        const reply = (msg) => {
+            try { this.sendCommand(instanceId, `tellraw ${player} ${JSON.stringify({ text: String(msg) })}`); } catch (_) {}
+        };
+        if (matched.adminOnly && !this.isPlayerOp(instanceId, player)) {
+            reply('§c[权限] 该命令仅管理员/OP 可用。');
+            return true;
+        }
+        const now = Date.now();
+        const cooldownMs = (Number(matched.cooldown) > 0 ? Number(matched.cooldown) : 0) * 1000;
+        const cdKey = `${matchedRecord.id}:${matched.command.toLowerCase()}:${String(player).toLowerCase()}`;
+        if (cooldownMs > 0) {
+            const last = holder.commandCooldowns.get(cdKey) || 0;
+            const remain = cooldownMs - (now - last);
+            if (remain > 0) {
+                reply(`§c[冷却] 命令 ${matched.command} 冷却中，请 §e${Math.ceil(remain / 1000)} §c秒后再试。`);
+                return true;
+            }
+        }
+        if (typeof matched.handler !== 'function') {
+            // 仅声明了元数据的旧版卷轴：放行给 onChat 自行解析
+            return false;
+        }
+        if (cooldownMs > 0) holder.commandCooldowns.set(cdKey, now);
+        const argsText = text.slice(token.length).trim();
+        const args = argsText ? argsText.split(/\s+/) : [];
+        const ctx = matchedRecord.context;
+        const payload = {
+            instanceId,
+            player,
+            command: matched.command,
+            alias: token,
+            args,
+            argsText,
+            message: text,
+            raw: rawLine,
+            scrollName,
+            reply,
+            sendMessage: reply,
+            broadcast: (msg) => ctx.broadcast(msg),
+            sendActionBar: (msg) => ctx.sendActionBar(player, msg),
+            playSound: (sound) => ctx.playSound(player, sound),
+            dataDir: ctx.dataDir,
+            storage: ctx.storage,
+            playerData: ctx.playerData,
+            sharedStorage: ctx.sharedStorage,
+            service: {
+                register: (name, impl) => ctx.registerService(name, impl),
+                get: (name) => ctx.getService(name),
+                has: (name) => ctx.hasService(name),
+                list: () => ctx.listServices()
+            }
+        };
+        try {
+            const ret = matched.handler(payload);
+            if (ret && typeof ret.catch === 'function') {
+                ret.catch(err => {
+                    const msg = err && err.message ? err.message : String(err);
+                    try { if (matchedRecord) matchedRecord.lastError = { where: 'command:' + matched.command, message: msg.slice(0, 500), time: Date.now() }; } catch (_) {}
+                    console.error(`[ScrollEngine:${instanceId}] 命令 ${matched.command} 执行异常:`, err);
+                    reply(`§c[错误] 命令执行失败: ${msg}`);
+                });
+            }
+        } catch (err) {
+            const msg = err && err.message ? err.message : String(err);
+            if (matchedRecord) matchedRecord.lastError = { where: 'command:' + matched.command, message: msg.slice(0, 500), time: Date.now() };
+            console.error(`[ScrollEngine:${instanceId}] 命令 ${matched.command} 执行异常:`, err);
+            reply(`§c[错误] 命令执行失败: ${msg}`);
+        }
+        return true;
+    }
+
+    /**
+     * 汇总并发送当前实例所有活跃卷轴注册的聊天指令说明（!help / !帮助）
+     */
+    sendScrollHelp(instanceId, player) {
+        const holder = this.instanceHolders.get(instanceId);
+        if (!holder || !player) return;
+        const entries = [{
+            command: '!help',
+            aliases: ['!帮助'],
+            usage: '!help',
+            description: '显示当前服务器所有可用命令与说明',
+            scrollName: '系统'
+        }];
+        const seen = new Set(['!help']);
+        const addEntry = (raw, scrollName) => {
+            if (!raw || !raw.command || raw.hidden) return;
+            const command = String(raw.command).trim();
+            if (!command) return;
+            const key = command.toLowerCase();
+            if (seen.has(key)) return;
+            seen.add(key);
+            entries.push({
+                command,
+                aliases: Array.isArray(raw.aliases) ? raw.aliases : [],
+                usage: raw.usage || command,
+                description: raw.description || '',
+                scrollName: scrollName || ''
+            });
+        };
+        for (const [scrollId, record] of holder.scrolls) {
+            if (!record || record.active === false) continue;
+            if (record.manifest && record.manifest.enabled === false) continue;
+            const manifest = record.manifest || {};
+            const scrollName = typeof manifest.name === 'object'
+                ? (manifest.name.zh || manifest.name.en || scrollId)
+                : (manifest.name || scrollId);
+            const cmds = Array.isArray(record.commands) ? record.commands : [];
+            for (const cmd of cmds) addEntry(cmd, scrollName);
+        }
+        entries.sort((a, b) => a.command.localeCompare(b.command));
+        const sendLine = (line) => {
+            this.sendCommand(instanceId, `tellraw ${player} ${JSON.stringify({ text: line })}`);
+        };
+        sendLine('§6========== §e可用命令帮助 §6==========');
+        const maxLines = 30;
+        for (const item of entries.slice(0, maxLines)) {
+            const usage = item.usage || item.command;
+            const aliasText = item.aliases && item.aliases.length
+                ? ` §8(别名: ${item.aliases.join(' / ')})`
+                : '';
+            const scrollTag = item.scrollName ? ` §8[${item.scrollName}]` : '';
+            sendLine(`§e${usage} §7- ${item.description || '无说明'}${aliasText}${scrollTag}`);
+        }
+        if (entries.length > maxLines) {
+            sendLine(`§7... 还有 ${entries.length - maxLines} 条命令未显示`);
+        }
+        sendLine(`§6==================================`);
+        if (typeof this.sendCommand === 'function') {
+            // 帮助信息使用控制台指令发送，不额外触发卷轴聊天事件
         }
     }
 
@@ -1090,11 +1788,77 @@ class ScrollEngine {
                 enabled: manifest.enabled !== false,
                 active: record ? record.active : false,
                 error: record ? record.error : null,
+                lastError: record ? (record.lastError || null) : null,
                 config: manifest.config || {},
-                configSchema: manifest.configSchema || []
+                configSchema: manifest.configSchema || [],
+                permissions: Array.isArray(manifest.permissions) ? manifest.permissions : [],
+                dependencies: Array.isArray(manifest.dependencies) ? manifest.dependencies : [],
+                dependencyWarnings: (Array.isArray(manifest.dependencies) ? manifest.dependencies : []).filter(dep => {
+                    const depRec = holder.scrolls.get(dep);
+                    return !depRec || !depRec.active;
+                }).map(dep => `缺少依赖卷轴: ${dep}`),
+                commands: record && Array.isArray(record.commands) ? record.commands : [],
+                stats: {
+                    active: !!(record && record.active),
+                    timers: record && record.timers ? record.timers.size : 0,
+                    listeners: record && record.listeners ? record.listeners.length : 0,
+                    commands: record && Array.isArray(record.commands) ? record.commands.length : 0,
+                    loadedAt: record ? (record.loadedAt || null) : null
+                }
             });
         }
         return list;
+    }
+
+    /**
+     * 校验并规范化卷轴配置补丁
+     */
+    validateConfigPatch(manifest, patch) {
+        const out = {};
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { ok: false, error: '配置格式错误', patch: out };
+        const schema = manifest && manifest.configSchema;
+        const fields = new Map();
+        if (Array.isArray(schema)) {
+            for (const item of schema) if (item && typeof item === 'object' && item.key) fields.set(item.key, item);
+        } else if (schema && typeof schema === 'object') {
+            for (const [key, def] of Object.entries(schema)) {
+                if (def && typeof def === 'object' && !Array.isArray(def)) fields.set(key, def);
+                else fields.set(key, { type: typeof def === 'boolean' ? 'boolean' : (typeof def === 'number' ? 'number' : 'text') });
+            }
+        }
+        for (const [key, rawVal] of Object.entries(patch)) {
+            const field = fields.get(key);
+            if (!field) { out[key] = rawVal; continue; }
+            const type = String(field.type || 'text').toLowerCase();
+            const label = field.title || field.label || key;
+            if (type === 'boolean') {
+                if (typeof rawVal === 'boolean') out[key] = rawVal;
+                else if (typeof rawVal === 'string') {
+                    const v = rawVal.trim().toLowerCase();
+                    if (['true', '1', 'on', 'yes'].includes(v)) out[key] = true;
+                    else if (['false', '0', 'off', 'no', ''].includes(v)) out[key] = false;
+                    else return { ok: false, error: `${label} 必须是布尔值`, patch: out };
+                } else if (rawVal === 1 || rawVal === 0) out[key] = !!rawVal;
+                else return { ok: false, error: `${label} 必须是布尔值`, patch: out };
+            } else if (type === 'number') {
+                const num = Number(rawVal);
+                if (!Number.isFinite(num)) return { ok: false, error: `${label} 必须是数字`, patch: out };
+                if (field.min !== undefined && num < Number(field.min)) return { ok: false, error: `${label} 不能小于 ${field.min}`, patch: out };
+                if (field.max !== undefined && num > Number(field.max)) return { ok: false, error: `${label} 不能大于 ${field.max}`, patch: out };
+                out[key] = num;
+            } else if (type === 'select') {
+                const options = Array.isArray(field.options) ? field.options : [];
+                const match = options.find(o => (o && typeof o === 'object') ? String(o.value) === String(rawVal) : String(o) === String(rawVal));
+                if (match === undefined) return { ok: false, error: `${label} 不是可选项`, patch: out };
+                out[key] = (match && typeof match === 'object') ? match.value : match;
+            } else {
+                if (rawVal !== null && typeof rawVal === 'object') return { ok: false, error: `${label} 必须是文本`, patch: out };
+                const str = rawVal === null || rawVal === undefined ? '' : String(rawVal);
+                if (field.maxLength !== undefined && str.length > Number(field.maxLength)) return { ok: false, error: `${label} 长度不能超过 ${field.maxLength}`, patch: out };
+                out[key] = str;
+            }
+        }
+        return { ok: true, patch: out };
     }
 
     /**
@@ -1174,7 +1938,9 @@ class ScrollEngine {
             const manifest = this.readManifest(req.instanceId, id);
             if (!manifest) return res.status(404).json({ error: '卷轴不存在' });
 
-            manifest.config = { ...(manifest.config || {}), ...(req.body.config || {}) };
+            const checked = this.validateConfigPatch(manifest, req.body.config || {});
+            if (!checked.ok) return res.status(400).json({ error: checked.error });
+            manifest.config = { ...(manifest.config || {}), ...checked.patch };
             this.saveManifest(req.instanceId, id, manifest);
 
             // 热重载使配置即时生效
@@ -1297,6 +2063,29 @@ class ScrollEngine {
                 const scrollId = sanitizeScrollId(meta.id);
                 if (!scrollId) throw new Error('scroll.json 中缺少有效的 id（不能包含路径字符或以 . 开头）');
 
+                // 包哈希与静态风险扫描（辅助安全提示，不阻断旧版兼容卷轴）
+                let zipSha256 = '';
+                try { zipSha256 = crypto.createHash('sha256').update(fs.readFileSync(req.file.path)).digest('hex'); } catch (_) {}
+                const riskFindings = [];
+                try {
+                    for (const entry of zip.getEntries()) {
+                        if (!entry.entryName || !/\.(js|mjs|cjs)$/i.test(entry.entryName)) continue;
+                        const code = entry.getData().toString('utf8');
+                        const patterns = [
+                            [/require\(\s*['"](?:node:)?(fs|fs-extra)['"]\s*\)/, '直接访问文件系统 (fs)'],
+                            [/require\(\s*['"](?:node:)?child_process['"]\s*\)/, '启动外部进程 (child_process)'],
+                            [/require\(\s*['"](?:node:)?(?:net|tls|dgram)['"]\s*\)/, '直接网络套接字 (net/tls)'],
+                            [/\beval\s*\(|new\s+Function\s*\(/, '动态执行代码 (eval/Function)'],
+                            [/\bprocess\.(?:exit|kill|binding|mainModule)\b/, '访问进程控制接口 (process)']
+                        ];
+                        for (const [re, label] of patterns) {
+                            if (re.test(code)) riskFindings.push(`${entry.entryName}: ${label}`);
+                        }
+                    }
+                } catch (_) {}
+                const riskLevel = riskFindings.some(f => f.includes('外部进程') || f.includes('进程控制')) ? 'high'
+                    : (riskFindings.length ? 'medium' : 'low');
+
                 // 解压到临时目录以备预览和二次确认安装（防止 Zip Slip）
                 const tempDirName = `scroll_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
                 const tempDir = path.join(this.tmpUploadDir, tempDirName);
@@ -1323,7 +2112,10 @@ class ScrollEngine {
                         } : null,
                         isUpdate: !!existingManifest,
                         tempDir,
-                        scrollId
+                        scrollId,
+                        sha256: zipSha256,
+                        permissions: Array.isArray(meta.permissions) ? meta.permissions : [],
+                        risk: { level: riskLevel, findings: riskFindings }
                     }
                 });
             } catch (err) {
@@ -1439,6 +2231,24 @@ class ScrollEngine {
                 }
                 if (sanitizeScrollId(zipManifest.id) !== id) {
                     return res.status(400).json({ error: '卷轴包 ID 与请求 ID 不一致' });
+                }
+                // 商店索引提供 sha256 时校验压缩包完整性
+                let expectedSha = typeof req.body.sha256 === 'string' ? req.body.sha256 : '';
+                if (!expectedSha) {
+                    try {
+                        const shopJsonPath2 = path.join(this.projectRoot, 'docs', 'scrolls_shop', 'scrolls.json');
+                        if (fs.existsSync(shopJsonPath2)) {
+                            const shopList = JSON.parse(fs.readFileSync(shopJsonPath2, 'utf8'));
+                            const shopItem = Array.isArray(shopList) ? shopList.find(s => s && s.id === id) : null;
+                            if (shopItem && shopItem.sha256) expectedSha = shopItem.sha256;
+                        }
+                    } catch (_) {}
+                }
+                if (expectedSha) {
+                    const actualSha = crypto.createHash('sha256').update(zipBuffer).digest('hex');
+                    if (actualSha !== String(expectedSha).toLowerCase()) {
+                        return res.status(400).json({ error: '卷轴包 SHA-256 校验失败，可能已被篡改或下载不完整' });
+                    }
                 }
 
                 const holder = this.getOrCreateHolder(req.instanceId);

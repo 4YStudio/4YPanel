@@ -1,6 +1,6 @@
 {
   "name": "4ypanel",
-  "version": "2.6.15",
+  "version": "2.6.16",
   "description": "4YPanel - A modern, lightweight, high-performance web panel for Minecraft servers.",
   "main": "index.js",
   "bin": "server.js",
@@ -10,7 +10,9 @@
     "build": "node build.js",
     "pack:plugins": "node scripts/pack-plugins.js",
     "build:market": "node docs/plugins_shop/update.js && node docs/scrolls_shop/update.js",
-    "build:scrolls-shop": "node docs/scrolls_shop/update.js"
+    "build:scrolls-shop": "node docs/scrolls_shop/update.js",
+    "create:scroll": "node scripts/create-scroll.js",
+    "sim:scroll": "node scripts/scroll-simulator.js"
   },
   "keywords": [
     "minecraft",

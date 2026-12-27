@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const AdmZip = require('adm-zip');
 
 const SHOP_DIR = __dirname;
@@ -14,6 +15,7 @@ if (fs.existsSync(SHOP_DIR)) {
         if (file.endsWith('.zip')) {
             const zipPath = path.join(SHOP_DIR, file);
             const stat = fs.statSync(zipPath);
+            const sha256 = crypto.createHash('sha256').update(fs.readFileSync(zipPath)).digest('hex');
             try {
                 const zip = new AdmZip(zipPath);
                 const entry = zip.getEntry('scroll.json');
@@ -52,7 +54,10 @@ if (fs.existsSync(SHOP_DIR)) {
                     icon: meta.icon || 'fa-scroll',
                     color: meta.color || '#8b5cf6',
                     configSchema: meta.configSchema || {},
+                    permissions: Array.isArray(meta.permissions) ? meta.permissions : [],
+                    dependencies: Array.isArray(meta.dependencies) ? meta.dependencies : [],
                     fileSize: stat.size,
+                    sha256,
                     downloadUrl: `./scrolls_shop/${file}`
                 });
                 console.log(`  Successfully processed scroll: ${file} (${(stat.size / 1024).toFixed(1)} KB)`);

@@ -74,11 +74,26 @@ export default {
                                         </span>
                                     </div>
 
+                                    <!-- 已注册命令 -->
+                                    <div v-if="scroll.commands && scroll.commands.filter(c => c && !c.hidden).length" class="mb-2 d-flex flex-wrap gap-1">
+                                        <span v-for="cmd in scroll.commands.filter(c => c && !c.hidden).slice(0, 4)" :key="cmd.command"
+                                              class="badge rounded-pill px-2 py-1 font-monospace" :title="cmd.description || ''"
+                                              style="font-size: 0.62rem; background: rgba(139, 92, 246, 0.12); color: #8b5cf6; border: 1px solid rgba(139, 92, 246, 0.25);">
+                                            {{ cmd.usage || cmd.command }}
+                                        </span>
+                                        <span v-if="scroll.commands.filter(c => c && !c.hidden).length > 4" class="badge rounded-pill px-2 py-1"
+                                              style="font-size: 0.62rem; background: rgba(139, 92, 246, 0.08); color: #8b5cf6;">
+                                            +{{ scroll.commands.filter(c => c && !c.hidden).length - 4 }}
+                                        </span>
+                                    </div>
+
                                     <!-- 错误提示 -->
-                                    <div v-if="scroll.error" class="mb-2 p-2 rounded-3" style="background: rgba(220,53,69,0.08); border: 1px solid rgba(220,53,69,0.2);">
+                                    <div v-if="scroll.error || scroll.lastError" class="mb-2 p-2 rounded-3" style="background: rgba(220,53,69,0.08); border: 1px solid rgba(220,53,69,0.2);">
                                         <div class="d-flex align-items-start gap-2">
                                             <i class="fa-solid fa-circle-exclamation text-danger flex-shrink-0 mt-1" style="font-size: 0.7rem;"></i>
-                                            <div class="small text-danger" style="font-size: 0.7rem; line-height: 1.4; word-break: break-all;">{{ scroll.error }}</div>
+                                            <div class="small text-danger" style="font-size: 0.7rem; line-height: 1.4; word-break: break-all;">
+                                                {{ scroll.error || ((scroll.lastError.where || '') + ': ' + (scroll.lastError.message || '')) }}
+                                            </div>
                                         </div>
                                     </div>
 
@@ -87,9 +102,9 @@ export default {
                                         <!-- 常态信息层 (非悬停时显示) -->
                                         <div class="card-info-view w-100 h-100 d-flex align-items-center justify-content-between">
                                             <div class="d-flex align-items-center gap-2">
-                                                <span class="status-indicator" :class="scroll.error ? 'bg-danger' : (scroll.enabled && scroll.active ? 'bg-success' : 'bg-secondary')" style="width: 6px; height: 6px;"></span>
-                                                <span class="small" :class="scroll.error ? 'text-danger' : (scroll.enabled && scroll.active ? 'text-success' : 'text-muted')">
-                                                    {{ scroll.error ? ($t('scrolls.error') || '错误') : (scroll.enabled && scroll.active ? ($t('scrolls.running') || '运行中') : ($t('scrolls.stopped') || '已停止')) }}
+                                                <span class="status-indicator" :class="(scroll.error || scroll.lastError) ? 'bg-danger' : (scroll.enabled && scroll.active ? 'bg-success' : 'bg-secondary')" style="width: 6px; height: 6px;"></span>
+                                                <span class="small" :class="(scroll.error || scroll.lastError) ? 'text-danger' : (scroll.enabled && scroll.active ? 'text-success' : 'text-muted')">
+                                                    {{ (scroll.error || scroll.lastError) ? ($t('scrolls.error') || '错误') : (scroll.enabled && scroll.active ? ($t('scrolls.running') || '运行中') : ($t('scrolls.stopped') || '已停止')) }}
                                                 </span>
                                             </div>
                                             <div class="small text-muted font-monospace" style="font-size: 0.65rem;">

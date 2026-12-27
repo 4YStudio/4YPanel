@@ -1,5 +1,62 @@
 # 4YPanel 更新日志
 
+## [2.6.16] - 2026-12-27
+
+- **玩家成长中心 v1.2.0 逻辑巡检与交互优化（不升版本号）**：
+  - **任务领取逻辑修复**：`questAutoClaim=false` 时每日/每周/赛季任务原先无法领取；新增 `!quests claim [daily|weekly|season|all]` 手动领取，并让每周/赛季任务也遵守自动领取配置；修复手动领取时奖励数量显示 `undefined`、领取后新成就未提示的问题；
+  - **奖励发放可靠性**：签到、每日/每周/赛季任务、在线奖励、回归礼包改为先确认 `/give` 成功再写入领取/签到状态；失败时不再误记为已领取，可安全重试；在线奖励跨日时正确清零当日计数；
+  - **每日任务基线修复**：首次进入时使用原版统计的历史移动距离作为 `quest_base_distance` 基线，避免把历史距离算入今日移动任务；统计文件缺失时使用本地档案兜底；
+  - **周期任务隔离**：查看周常/赛季任务时只自动领取对应周期奖励，不会静默领取另一周期奖励；`!quests all` 与 `!quests claim` 统一按范围处理；
+  - **集市交易加固**：`/clear` 扣款增加 `Removed N item(s) from player ...` 二次确认，避免假成功/连点扣款异常；补充玩家档案不可用时保护；`!shop info` 无参数时给出用法提示；商品悬停显示附魔效果与支付/限购信息；
+  - **交互与显示优化**：墙面式分隔标题、任务/成就/里程碑/限购进度条、排行榜高亮自己并始终显示个人排名、称号与成就显示当前进度；`!growth` 增加今日集市摘要与 6 个快捷按钮，`!quests` / `!shop` / `!profile` 等页面增加可点击快捷按钮（`suggest_command` 填入命令，兼容旧引擎回退纯文本）；商店商品行鼠标悬停显示附魔效果与操作提示，点击可填入购买/出售命令或查看详情；所有回复仍仅私聊。
+- **整合卷轴「玩家成长中心」升级至 v1.2.0（新增每日村民集市）**：
+  - 从 Minecraft 26.4.1 解包数据 `data/minecraft/villager_trade`（含 `tags/enchantment` 与物品标签）生成静态商品目录 `shop-catalog.json`：共 291 条常规村民交易（14 个职业，排除流浪商人），包含 210 条购买与 81 条收购，并附完整中文物品名、附魔名与附魔效果说明；新增目录生成脚本 `scripts/sync_villager_shop.py`；
+  - **每日全服同款 5 件商品**：默认 4 件购买 + 1 件收购，按日期种子确定性刷新，全服玩家看到完全相同的商品；等级刷新权重默认 `38,26,18,12,6`（1~5 级递减，按等级两段抽样），同职业每日最多 2 件、同输出物品不重复；
+  - **附魔书/附魔装备展示与发放**：随机附魔书（图书管理员 `enchant_randomly`）与附魔装备（`enchant_with_levels`）在每日刷新时按附魔权重、可穿戴物品标签与等级上限固化为当天快照；`!shop` / `!shop info buy|sell <序号>` 展示附魔名称、等级与中文效果说明；购买时按 26.4 物品组件语法发放 `stored_enchantments`（附魔书）或 `enchantments`（装备），随机附魔书还需额外 1 本书并按附魔等级定价；
+  - **真实背包扣款与交易校验**：通过 `/clear <玩家> <物品> 0` 回包 `Found X matching item(s) on player ...` 核对背包数量，足够时 `/clear ... <数量>` 扣款再 `/give` 发放；支持多物品组合支付（如附魔书 + 绿宝石/书）；每个玩家交易串行队列防连点；
+  - **双向限购**：每人每日购买总上限 5 次（普通商品单品限购 2 次，4/5 级或高价商品 1 次）；每人每日出售总上限 2 次，单品限卖 1 次，每日出售获得绿宝石上限 6 个；每日 0 点自动重置；
+  - **命令与私聊**：新增 `!shop`（别名 `!商店` / `!集市` / `!村民商店`）查看今日集市、`!shop buy <序号>` 购买、`!shop sell <序号>` 出售、`!shop info [buy|sell] <序号>` 查看详情与附魔效果、`!shop limit` 查看限购说明；所有回复仅私聊，`!help` 自动收录；新增 8 项配置（启用开关、购买/收购位数量、每日购买/出售次数、出售绿宝石上限、单品限卖次数、等级权重）；
+  - 已重新打包 `docs/scrolls_shop/player-growth.zip`（50.6 KB，v1.2.0）并更新商店索引 `scrolls.json`（含 SHA-256、58 项 configSchema）；面板版本保持 `2.6.16` 不变；部署后需重启面板至 2.6.16 以启用共享档案/共享存储/统一命令路由。
+- **整合卷轴「玩家成长中心」升级至 v1.1.0（单卷轴继续扩展）**：
+  - **每周/赛季任务**：周任务（在线 3h / 挖掘 400 / 击杀 80 / 移动 5km，共 5 绿宝石）与赛季任务（在线 10h / 挖掘 1500 / 击杀 300 / 移动 20km，共 8 绿宝石），自动发放并私聊提示；每周一/每月 1 日重置；
+  - **任务池轮换**：每日从挖掘/击杀/在线/移动 4 类任务中按日期固定轮换 3 个，每日总量仍为 3 个绿宝石；
+  - **更多成就徽章**：新增 12 个成就（初次挖掘/击杀/阵亡、第一桶金、千里之行、坚持签到、任务达人、勤劳矿工、怪物克星、资深冒险家、小有积蓄、月度全勤），`!achievements` / `!成就` 私聊查看；
+  - **在线奖励与回归礼包**：每在线 60 分钟发放 1 个绿宝石（每日最多 2 次，可配置）；离线满 7 天回归发放 2 个绿宝石 + 4 个面包（可配置）；
+  - **玩家档案与总览**：`!growth` / `!成长` 查看成长总览；`!profile [玩家]` 查看公开档案（可配置关闭他人查询）；全部私聊；
+  - **排行榜扩展**：`!top season` 新增赛季活跃榜，并支持 `season_mined` / `season_kills` / `season_distance` / `season_playtime` 赛季分项榜；所有命令响应仍仅私聊；
+  - 累计旧数据继续自动迁移；奖励保持少量实物绿宝石，避免通胀。
+- **整合卷轴「玩家成长中心」 v1.0.0（初始整合版本，奖励直接发放实物绿宝石，无积分机制）**：
+  - 将原里程碑统计、每日签到、每日任务、排行榜、称号徽章整合为单一卷轴，统一由共享玩家档案与本地数据目录持久化；
+  - **累计数据与里程碑**：在线时长、移动距离、挖掘、击杀、阵亡实时/统计同步，达到里程碑全服通知（可配标题/音效）；支持从旧 `player-milestones` 数据目录自动迁移累计档案；
+  - **每日签到**：每日首次进服自动或 `!signin` / `!签到`，直接 `/give` 发放绿宝石（默认 1 个/天，连续每 7 天额外 +2 个，可配置）；
+  - **每日任务**：挖掘 60 方块 / 击杀 15 生物 / 在线 30 分钟，各发放 1 个绿宝石（默认共 3 个/天，可配置），自动发放并私聊；
+  - **排行榜**：`!top [emeralds|playtime|distance|mined|kills|deaths]` / `!排行`，`!emeralds` / `!绿宝石` 查询累计获得；全部私聊；
+  - **称号徽章**：冒险家/矿工/旅行家/猎手/老兵/小富翁，基于在线/挖掘/移动/击杀/累计绿宝石解锁，纯外观，队伍前缀显示；所有命令交互与奖励提示均为私聊；
+  - 商店移除原拆分卷轴 `daily-signin` / `daily-quests` / `player-leaderboard` / `player-titles` / `player-milestones`，统一使用 `player-growth.zip`；商店索引重建为 10 个卷轴。
+- **卷轴平台扩展（统一命令、独立数据目录、共享档案、服务总线与开发者工具）**：
+  - **每个卷轴独立数据文件夹**：`instances/<实例>/scrolls/.data/<scrollId>/`，通过 `scroll.dataDir`、`scroll.getDataDir()`、`scroll.dataPath(rel)` 访问；`scroll.storage` 迁移到该目录 `storage.json`（自动迁移旧 `.storage/<id>.json`），更新/重装卷轴不会丢失数据；
+  - **统一聊天命令路由**：`scroll.registerCommand({ command, usage, aliases, description, handler, cooldown, adminOnly, hidden })` 支持参数解析、别名、按玩家冷却、OP 权限校验与隐藏命令；统一路由命中后自动跳过旧 `onChat`，未注册 handler 的旧卷轴仍兼容回退；
+  - **共享玩家档案与排行榜**：`scroll.playerData.get/set/add/increment/remove/all/leaderboard`，实例级跨卷轴共享、优先按 UUID 保存（通过 `usercache.json` 解析），以及 `scroll.sharedStorage` 跨卷轴 KV；
+  - **服务总线与自定义事件**：`scroll.registerService/getService/hasService/listServices`（卸载/热重载自动清理），`scroll.onEvent/emitEvent` 跨卷轴事件总线；
+  - **更多内置工具**：`scroll.onAdvancement`、`scroll.getMcVersion()`、`isModernVersion()`、`adaptCommand()`、5 段 Cron `scroll.scheduleCron()`、带域名白名单的 `scroll.http`、`sendRichMessage/sendButton/sendPagedMessages`；
+  - **权限声明与安全检查**：卷轴清单支持 `permissions`（声明后按能力门禁 API，未声明保持旧卷轴全量兼容）、`dependencies`（缺失依赖提示）、`allowedHosts`（HTTP 白名单）；上传/安装接口增加风险代码静态扫描（fs/child_process/net/eval 等）与 SHA-256 校验，卷轴商店索引 `scrolls.json` 增加 `sha256`、`permissions`、`dependencies` 字段并在远程安装时校验哈希；
+  - **配置校验与运行状态**：保存卷轴配置时按 `configSchema` 校验类型/范围/可选项并返回明确错误；卷轴列表返回注册命令、最近错误、定时器/监听器数量与依赖警告，面板卷轴卡片展示已注册命令与最近错误；
+  - **开发者工具**：新增 `types/scroll-api.d.ts` 类型声明、`scripts/create-scroll.js` 脚手架（`npm run create:scroll -- <id>`）、`scripts/scroll-simulator.js` 本地事件模拟器（`npm run sim:scroll -- <dir> --chat "Alice:!help"`），并在卷轴开发指南补充扩展 API 文档；
+  - 更新 `player-teleport`、`player-milestones` 使用新命令 handler / 权限声明，商店索引重新生成（14 个卷轴，含各包 SHA-256）。
+- **卷轴系统新增统一 `!help` 命令与命令注册 API**：
+  - 新增 `scroll.registerCommand(command, description, options)` / `scroll.registerCommands([...])`，卷轴可声明自己提供的聊天指令、用法、别名与说明；
+  - `scroll-engine.js` 统一拦截聊天栏的 `!help` / `!帮助`，自动汇总当前实例所有已启用卷轴注册的命令、别名与说明文字并私聊返回给玩家，同时列出 `!help` 自身；
+  - 卷轴热重载/禁用/卸载后，已注册命令自动跟随清理；
+  - 为官方卷轴补充命令声明：`player-milestones`（!stats / !milestones）、`health-guardian`（!health）、`safe-world`（!safe）、`fast-sleep`（!sleep / !nosleep）、`auto-saver`（!save）、`auto-announcer`（!rules），并更新对应商店包版本。
+  - 修复卷轴上下文缺少 `scroll.getOnlinePlayers()` 的问题，卷轴可通过该接口读取当前实例在线玩家列表。
+- **新增官方卷轴「玩家互助传送」（`player-teleport` v1.0.0）**：
+  - 玩家输入 `!tp <玩家>`（别名 `!tpa` / `!传送`）向在线玩家发送传送请求；对方收到私聊与提示音；
+  - 目标输入 `!apply`（别名 `!同意` / `!tpaccept`，可加 `!apply <请求者>` 指定）同意后，请求者直接传送到目标身边；
+  - 支持 `!deny`（别名 `!拒绝` / `!tpdeny`）拒绝请求，请求默认 60 秒过期，支持发送冷却、每位玩家最大待处理请求数配置；
+  - 玩家离线自动清理相关请求并通知对方，避免无效请求残留；
+  - 已打包至 `docs/scrolls_shop/player-teleport.zip` 并更新卷轴商店索引（10 个官方卷轴）。
+- **版本更新**：由 `2.6.15` 提升至 `2.6.16`。
+
 ## [2.6.15] - 2026-12-27
 
 - **新增官方卷轴「玩家冒险里程碑」（`player-milestones` v1.0.0）**：

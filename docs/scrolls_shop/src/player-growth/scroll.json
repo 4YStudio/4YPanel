@@ -1,0 +1,612 @@
+{
+    "id": "player-growth",
+    "name": {
+        "zh": "玩家成长中心",
+        "en": "Player Growth Center"
+    },
+    "version": "2.0.0",
+    "author": "4YStudio",
+    "description": {
+        "zh": "一个卷轴整合玩家成长体系：累计数据与里程碑、每日/每周/赛季任务（10 类每日任务池 + 每日挑战）、每日签到、在线/回归奖励、成就徽章、排行榜与称号，以及每日村民集市（每日全服同款 4 件购买 + 1 件收购，附魔效果展示、双向限购、真实背包扣款，以及普通盲盒 32 / 超级盲盒 64 绿宝石每日随机奖励，附带签到日历与月度全勤、任务宝箱、每日委托悬赏板）；支持 26.4 原生 Dialog 图形界面（旧版本或低版本自动回退聊天文本）；所有命令响应仅私聊。",
+        "en": "All-in-one player progression scroll: stats & milestones, daily/weekly/seasonal quests (10-type daily pool + daily challenge), daily sign-in, online/comeback rewards, achievements, leaderboards, cosmetic titles, and a daily villager market with 4 buys + 1 sell refreshed server-wide, enchant descriptions, buy/sell limits and real inventory payment; native Dialog UI on MC 26.4 (automatic chat fallback on older versions); private command replies."
+    },
+    "icon": "fa-seedling",
+    "color": "#f59e0b",
+    "category": "interactive",
+    "main": "index.js",
+    "defaultEnabled": true,
+    "permissions": [
+        "command",
+        "events",
+        "storage",
+        "schedule",
+        "players"
+    ],
+    "configSchema": {
+        "playtimeMilestones": {
+            "type": "text",
+            "title": "里程碑：在线时长 (小时，逗号分隔)",
+            "default": "1,3,5,10,20,50,100,200,500"
+        },
+        "distanceMilestones": {
+            "type": "text",
+            "title": "里程碑：移动距离 (公里，逗号分隔)",
+            "default": "1,3,5,10,25,50,100,250,500,1000"
+        },
+        "miningMilestones": {
+            "type": "text",
+            "title": "里程碑：挖掘方块 (个，逗号分隔)",
+            "default": "100,500,2000,5000,10000,25000,50000,100000"
+        },
+        "killMilestones": {
+            "type": "text",
+            "title": "里程碑：击杀生物 (只，逗号分隔)",
+            "default": "50,200,500,1000,5000,10000"
+        },
+        "deathMilestones": {
+            "type": "text",
+            "title": "里程碑：阵亡次数 (次，逗号分隔)",
+            "default": "10,25,50,100,250"
+        },
+        "milestoneBroadcastTitle": {
+            "type": "boolean",
+            "title": "里程碑全服标题庆祝",
+            "default": true
+        },
+        "milestoneSound": {
+            "type": "boolean",
+            "title": "里程碑播放升级音效",
+            "default": true
+        },
+        "autoSigninOnJoin": {
+            "type": "boolean",
+            "title": "每日首次进服自动签到",
+            "default": true
+        },
+        "currencyItem": {
+            "type": "text",
+            "title": "货币物品 ID",
+            "default": "minecraft:emerald"
+        },
+        "currencyLabel": {
+            "type": "text",
+            "title": "货币显示名称",
+            "default": "绿宝石"
+        },
+        "signinBaseReward": {
+            "type": "number",
+            "title": "签到每日基础奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 5
+        },
+        "signinStreakBonusEveryDays": {
+            "type": "number",
+            "title": "连续签到额外奖励间隔天数 (0 关闭)",
+            "default": 7,
+            "min": 0,
+            "max": 60
+        },
+        "signinStreakBonusAmount": {
+            "type": "number",
+            "title": "连续签到额外奖励数量",
+            "default": 2,
+            "min": 1,
+            "max": 10
+        },
+        "questMineTarget": {
+            "type": "number",
+            "title": "任务：挖掘方块目标",
+            "default": 60,
+            "min": 10,
+            "max": 500
+        },
+        "questMineReward": {
+            "type": "number",
+            "title": "任务：挖掘奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "questKillTarget": {
+            "type": "number",
+            "title": "任务：击杀生物目标",
+            "default": 15,
+            "min": 5,
+            "max": 200
+        },
+        "questKillReward": {
+            "type": "number",
+            "title": "任务：击杀奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "questPlayTargetMinutes": {
+            "type": "number",
+            "title": "任务：在线时长目标 (分钟)",
+            "default": 30,
+            "min": 5,
+            "max": 240
+        },
+        "questPlayReward": {
+            "type": "number",
+            "title": "任务：在线奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "questAutoClaim": {
+            "type": "boolean",
+            "title": "任务完成后自动领取（关闭后使用 !quests claim 手动领取）",
+            "default": true
+        },
+        "leaderboardLimit": {
+            "type": "number",
+            "title": "排行榜显示人数",
+            "default": 10,
+            "min": 3,
+            "max": 20
+        },
+        "enableTitlePrefix": {
+            "type": "boolean",
+            "title": "启用称号聊天/头顶前缀",
+            "default": true
+        },
+        "notifyTitleUnlock": {
+            "type": "boolean",
+            "title": "解锁新称号时私聊提示",
+            "default": true
+        },
+        "titleCheckIntervalSeconds": {
+            "type": "number",
+            "title": "称号自动检查间隔 (秒)",
+            "default": 60,
+            "min": 15,
+            "max": 600
+        },
+        "questDistanceTarget": {
+            "type": "number",
+            "title": "每日任务：移动距离目标 (米)",
+            "default": 500,
+            "min": 50,
+            "max": 5000
+        },
+        "questDistanceReward": {
+            "type": "number",
+            "title": "每日任务：移动距离奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "weekPlayTargetMinutes": {
+            "type": "number",
+            "title": "每周任务：在线时长目标 (分钟)",
+            "default": 180,
+            "min": 30,
+            "max": 1200
+        },
+        "weekPlayReward": {
+            "type": "number",
+            "title": "每周任务：在线奖励数量",
+            "default": 2,
+            "min": 1,
+            "max": 10
+        },
+        "weekMineTarget": {
+            "type": "number",
+            "title": "每周任务：挖掘方块目标",
+            "default": 400,
+            "min": 50,
+            "max": 5000
+        },
+        "weekMineReward": {
+            "type": "number",
+            "title": "每周任务：挖掘奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "weekKillTarget": {
+            "type": "number",
+            "title": "每周任务：击杀生物目标",
+            "default": 80,
+            "min": 10,
+            "max": 1000
+        },
+        "weekKillReward": {
+            "type": "number",
+            "title": "每周任务：击杀奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "weekDistanceTarget": {
+            "type": "number",
+            "title": "每周任务：移动距离目标 (米)",
+            "default": 5000,
+            "min": 500,
+            "max": 50000
+        },
+        "weekDistanceReward": {
+            "type": "number",
+            "title": "每周任务：移动距离奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "seasonPlayTargetHours": {
+            "type": "number",
+            "title": "赛季任务：在线时长目标 (小时)",
+            "default": 10,
+            "min": 1,
+            "max": 200
+        },
+        "seasonPlayReward": {
+            "type": "number",
+            "title": "赛季任务：在线奖励数量",
+            "default": 2,
+            "min": 1,
+            "max": 10
+        },
+        "seasonMineTarget": {
+            "type": "number",
+            "title": "赛季任务：挖掘方块目标",
+            "default": 1500,
+            "min": 100,
+            "max": 50000
+        },
+        "seasonMineReward": {
+            "type": "number",
+            "title": "赛季任务：挖掘奖励数量",
+            "default": 2,
+            "min": 1,
+            "max": 10
+        },
+        "seasonKillTarget": {
+            "type": "number",
+            "title": "赛季任务：击杀生物目标",
+            "default": 300,
+            "min": 20,
+            "max": 10000
+        },
+        "seasonKillReward": {
+            "type": "number",
+            "title": "赛季任务：击杀奖励数量",
+            "default": 2,
+            "min": 1,
+            "max": 10
+        },
+        "seasonDistanceTargetKm": {
+            "type": "number",
+            "title": "赛季任务：移动距离目标 (公里)",
+            "default": 20,
+            "min": 1,
+            "max": 500
+        },
+        "seasonDistanceReward": {
+            "type": "number",
+            "title": "赛季任务：移动距离奖励数量",
+            "default": 2,
+            "min": 1,
+            "max": 10
+        },
+        "onlineRewardMinutes": {
+            "type": "number",
+            "title": "在线奖励间隔 (分钟)",
+            "default": 60,
+            "min": 10,
+            "max": 240
+        },
+        "onlineRewardAmount": {
+            "type": "number",
+            "title": "每次在线奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 5
+        },
+        "onlineRewardMaxPerDay": {
+            "type": "number",
+            "title": "每日在线奖励次数上限",
+            "default": 2,
+            "min": 1,
+            "max": 10
+        },
+        "enableComebackGift": {
+            "type": "boolean",
+            "title": "启用回归礼包",
+            "default": true
+        },
+        "comebackDays": {
+            "type": "number",
+            "title": "回归礼包触发离线天数",
+            "default": 7,
+            "min": 1,
+            "max": 60
+        },
+        "comebackEmeralds": {
+            "type": "number",
+            "title": "回归礼包绿宝石数量",
+            "default": 2,
+            "min": 1,
+            "max": 10
+        },
+        "comebackBreadCount": {
+            "type": "number",
+            "title": "回归礼包面包数量",
+            "default": 4,
+            "min": 0,
+            "max": 32
+        },
+        "enableProfileLookup": {
+            "type": "boolean",
+            "title": "允许查看其他玩家公开档案 (!profile)",
+            "default": true
+        },
+        "shopEnabled": {
+            "type": "boolean",
+            "title": "启用每日村民集市",
+            "default": true
+        },
+        "shopBuySlots": {
+            "type": "number",
+            "title": "每日购买商品数量 (4 默认，最多 5)",
+            "default": 4,
+            "min": 1,
+            "max": 5
+        },
+        "shopSellSlots": {
+            "type": "number",
+            "title": "每日收购商品数量 (默认 1)",
+            "default": 1,
+            "min": 0,
+            "max": 3
+        },
+        "shopDailyBuyLimit": {
+            "type": "number",
+            "title": "每人每日购买总次数上限",
+            "default": 5,
+            "min": 1,
+            "max": 50
+        },
+        "shopDailySellLimit": {
+            "type": "number",
+            "title": "每人每日出售总次数上限",
+            "default": 2,
+            "min": 1,
+            "max": 20
+        },
+        "shopDailySellEmeraldCap": {
+            "type": "number",
+            "title": "每人每日出售获得绿宝石上限",
+            "default": 6,
+            "min": 1,
+            "max": 100
+        },
+        "shopSellLimitPerTrade": {
+            "type": "number",
+            "title": "单个收购商品每人每日限卖次数",
+            "default": 1,
+            "min": 1,
+            "max": 5
+        },
+        "shopLevelWeights": {
+            "type": "text",
+            "title": "村民等级刷新权重 (1~5 级，逗号分隔，递减)",
+            "default": "38,26,18,12,6"
+        },
+        "questCraftTarget": {
+            "type": "number",
+            "title": "每日任务：工作台合成目标（不含熔炼/交易产物）",
+            "default": 30,
+            "min": 5,
+            "max": 300
+        },
+        "questCraftReward": {
+            "type": "number",
+            "title": "每日任务：工作台合成奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "questPickupTarget": {
+            "type": "number",
+            "title": "每日任务：拾取物品目标",
+            "default": 50,
+            "min": 10,
+            "max": 500
+        },
+        "questPickupReward": {
+            "type": "number",
+            "title": "每日任务：拾取奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "questTradeTarget": {
+            "type": "number",
+            "title": "每日任务：村民交易目标",
+            "default": 5,
+            "min": 1,
+            "max": 50
+        },
+        "questTradeReward": {
+            "type": "number",
+            "title": "每日任务：交易奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "questFishTarget": {
+            "type": "number",
+            "title": "每日任务：钓鱼目标",
+            "default": 5,
+            "min": 1,
+            "max": 50
+        },
+        "questFishReward": {
+            "type": "number",
+            "title": "每日任务：钓鱼奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "questBreedTarget": {
+            "type": "number",
+            "title": "每日任务：繁殖动物目标",
+            "default": 3,
+            "min": 1,
+            "max": 20
+        },
+        "questBreedReward": {
+            "type": "number",
+            "title": "每日任务：繁殖奖励数量",
+            "default": 1,
+            "min": 1,
+            "max": 10
+        },
+        "dailyQuestCount": {
+            "type": "number",
+            "title": "每日任务数量 (从任务池抽取，默认 3)",
+            "default": 3,
+            "min": 1,
+            "max": 5
+        },
+        "dailyChallengeEnabled": {
+            "type": "boolean",
+            "title": "启用每日挑战任务（额外 1 个高难度奖励任务）",
+            "default": true
+        },
+        "dailyChallengeMultiplier": {
+            "type": "number",
+            "title": "每日挑战目标倍率 (相对普通任务)",
+            "default": 2,
+            "min": 2,
+            "max": 4
+        },
+        "dailyChallengeReward": {
+            "type": "number",
+            "title": "每日挑战奖励数量",
+            "default": 2,
+            "min": 1,
+            "max": 5
+        },
+        "blindBoxEnabled": {
+            "type": "boolean",
+            "title": "启用每日盲盒（普通盲盒 32 绿宝石 / 超级盲盒 64 绿宝石）",
+            "default": true
+        },
+        "blindBoxDailyLimit": {
+            "type": "number",
+            "title": "每日盲盒购买次数上限（普通/超级合计，默认 1）",
+            "default": 1,
+            "min": 1,
+            "max": 5
+        },
+        "signinMonthTargetDays": {
+            "type": "number",
+            "title": "月度全勤所需签到天数",
+            "description": "本月累计签到达到该天数可领取月度全勤奖励（0 关闭）",
+            "default": 20,
+            "min": 0,
+            "max": 31
+        },
+        "signinMonthBonusAmount": {
+            "type": "number",
+            "title": "月度全勤奖励绿宝石数量",
+            "default": 5,
+            "min": 1,
+            "max": 20
+        },
+        "signinStreakGift": {
+            "type": "boolean",
+            "title": "连续签到每 7 天额外附赠面包 ×8",
+            "default": true
+        },
+        "questChestEnabled": {
+            "type": "boolean",
+            "title": "启用任务宝箱（每日/每周完成指定数量任务后开启）",
+            "default": true
+        },
+        "questDailyChestNeed": {
+            "type": "number",
+            "title": "每日任务宝箱所需完成每日任务数",
+            "default": 3,
+            "min": 1,
+            "max": 5
+        },
+        "questDailyChestEmeralds": {
+            "type": "number",
+            "title": "每日任务宝箱奖励绿宝石数量",
+            "default": 3,
+            "min": 1,
+            "max": 10
+        },
+        "questWeeklyChestNeed": {
+            "type": "number",
+            "title": "每周任务宝箱所需完成每周任务数",
+            "default": 3,
+            "min": 1,
+            "max": 4
+        },
+        "questWeeklyChestEmeralds": {
+            "type": "number",
+            "title": "每周任务宝箱奖励绿宝石数量",
+            "default": 5,
+            "min": 1,
+            "max": 15
+        },
+        "bountyEnabled": {
+            "type": "boolean",
+            "title": "启用每日委托（悬赏板）",
+            "default": true
+        },
+        "bountySlots": {
+            "type": "number",
+            "title": "每日委托数量",
+            "default": 2,
+            "min": 1,
+            "max": 3
+        },
+        "bountyDailyLimit": {
+            "type": "number",
+            "title": "每日可提交委托次数上限",
+            "default": 2,
+            "min": 1,
+            "max": 5
+        }
+    },
+    "apiVersion": "1",
+    "requires": [
+        "commands.register",
+        "messages.send",
+        "players.give",
+        "players.list",
+        "players.stats"
+    ],
+    "optional": [
+        "messages.actionbar",
+        "messages.title",
+        "messages.sound",
+        "messages.broadcast",
+        "ui.dialog",
+        "scoreboard.read",
+        "scoreboard.write",
+        "players.position",
+        "players.effect",
+        "players.food",
+        "players.xp",
+        "players.health",
+        "players.game_mode.read",
+        "players.count_item",
+        "players.remove_item",
+        "teams.write",
+        "events.player.join",
+        "events.player.quit",
+        "events.player.death",
+        "events.server.start",
+        "events.server.stop",
+        "events.server.saved",
+        "world.time.get"
+    ]
+}

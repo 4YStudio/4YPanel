@@ -40,7 +40,7 @@ async function prepareBuildDir() {
     console.log('Copying project files...');
     const manifest = {
         files: ['server.js', 'session-store.js', 'plugin-loader.js', 'scroll-engine.js', 'mc-compat.js', 'avatar-resolver.js', 'package.json', 'server-icon.png'],
-        dirs: ['public', 'plugins']
+        dirs: ['public', 'plugins', 'bridge', 'docs/scrolls_shop']
     };
     manifest.files.forEach(f => { 
         if (fs.existsSync(f)) {

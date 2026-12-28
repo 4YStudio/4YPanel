@@ -1,0 +1,46 @@
+{
+    "id": "death-coords",
+    "name": {
+        "zh": "阵亡坐标私信守护",
+        "en": "Death Coordinates"
+    },
+    "version": "2.0.1",
+    "author": "4YStudio",
+    "description": {
+        "zh": "玩家阵亡时自动查询阵亡位置与维度，通过私信发送阵亡坐标、死因和回程提示，并在 ActionBar 显示阵亡记录。",
+        "en": "Queries death coordinates and dimension, then privately sends the death location, cause and recovery hint, plus an ActionBar notice."
+    },
+    "icon": "fa-skull-crossbones",
+    "color": "#ef4444",
+    "category": "utility",
+    "main": "index.js",
+    "defaultEnabled": true,
+    "configSchema": {
+        "sendPrivateMsg": {
+            "type": "boolean",
+            "title": "私信发送提示",
+            "default": true,
+            "description": "通过私信仅向阵亡玩家本人发送死亡原因、阵亡坐标与回程提示"
+        },
+        "actionBarTip": {
+            "type": "boolean",
+            "title": "ActionBar 底部提醒",
+            "default": true,
+            "description": "复活后通过屏幕下方 ActionBar 持续提示阵亡记录"
+        }
+    },
+    "apiVersion": "1",
+    "requires": [
+        "events.player.death",
+        "messages.send"
+    ],
+    "optional": [
+        "players.position",
+        "messages.actionbar"
+    ],
+    "permissions": [
+        "command",
+        "events",
+        "players"
+    ]
+}

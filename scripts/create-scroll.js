@@ -22,6 +22,9 @@ if (fs.existsSync(dir)) {
 fs.mkdirSync(dir, { recursive: true });
 const manifest = {
     id,
+    apiVersion: '1',
+    requires: [],
+    optional: [],
     name: { zh: nameZh, en: nameZh },
     version: '1.0.0',
     author: '4YStudio',
@@ -40,19 +43,26 @@ const manifest = {
 fs.writeFileSync(path.join(dir, 'scroll.json'), JSON.stringify(manifest, null, 4), 'utf8');
 fs.writeFileSync(path.join(dir, 'index.js'), `/**
  * 卷轴：${nameZh}
+ * 契约：Bridge API v1（只使用统一语义 API；禁止 sendCommand/onLog 等旧式直通接口）
  */
 module.exports = async function(scroll) {
     // 每个卷轴的独立数据目录（更新卷轴不会丢失）
     const dataDir = scroll.dataDir;
     const dataFile = scroll.dataPath('custom.json');
 
-    scroll.onPlayerJoin(({ player }) => {
-        if (scroll.config.enableJoinMessage === false) return;
-        scroll.sendMessage(player, '§a' + (scroll.config.greetText || '欢迎来到服务器！'));
-    });
+    // 能力自检：缺失的能力由卷轴开发者自行降级（manifest.requires 中声明的必须能力会由引擎提前拦截）
+    if (!scroll.capabilities.has('messages.send')) {
+        scroll.logger.warn('当前环境不支持消息发送能力，已跳过进服欢迎');
+    } else {
+        scroll.events.on('player.join', ({ player }) => {
+            if (scroll.config.enableJoinMessage === false) return;
+            scroll.messages.send(player.name, { text: scroll.config.greetText || '欢迎来到服务器！', color: 'green' });
+        });
+    }
 
-    scroll.registerCommand({
+    scroll.commands.register({
         command: '!hello',
+        aliases: [],
         usage: '!hello [玩家]',
         description: '示例命令：向玩家打招呼',
         cooldown: 2,
@@ -63,7 +73,7 @@ module.exports = async function(scroll) {
         }
     });
 
-    scroll.logger.info('卷轴已就绪，数据目录: ' + dataDir);
+    scroll.logger.info('卷轴已就绪，数据目录: ' + dataDir + ' / ' + dataFile);
     return {
         destroy: async () => {
             scroll.logger.info('卷轴已注销');

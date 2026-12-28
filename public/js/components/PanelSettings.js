@@ -570,6 +570,64 @@ export default {
                         </div>
                     </div>
 
+                    <!-- 5.5 远程调试 -->
+                    <div v-show="activeSettingsTab === 'remote_debug'" class="ps-panel">
+                        <div class="ps-panel-head">
+                            <span class="ps-panel-icon tone-blue"><i class="fa-solid fa-plug-circle-bolt"></i></span>
+                            <div class="ps-panel-head-text">
+                                <h4>远程调试</h4>
+                                <p>通过独立令牌远程访问卷轴调试 API，用于卷轴开发者的实机测试与自动化巡检</p>
+                            </div>
+                        </div>
+                        <div class="ps-card">
+                            <div class="ps-card-head">
+                                <h6 class="ps-card-title"><i class="fa-solid fa-bug"></i>远程调试访问</h6>
+                                <p class="ps-card-desc">启用后，外部工具可携带 <code>X-Remote-Debug-Token</code> 请求头调用 <code>/api/remote-debug/*</code>，查看兼容层与卷轴运行遥测、注入语义事件、模拟玩家聊天。令牌拥有当前面板卷轴调试的读写权限，请勿泄露；不使用时可随时关闭。</p>
+                            </div>
+                            <div class="ps-card-body" style="display:flex; flex-direction:column; gap:14px;">
+                                <div class="ps-field" style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                                    <div>
+                                        <label class="ps-label mb-0">启用远程调试</label>
+                                        <p class="ps-hint mb-0">关闭后所有远程调试 API 返回 403</p>
+                                    </div>
+                                    <div class="form-check form-switch m-0">
+                                        <input class="form-check-input cursor-pointer" type="checkbox" v-model="remoteDebug.enabled"
+                                            @change="saveRemoteDebugEnabled" :disabled="remoteDebug.saving">
+                                    </div>
+                                </div>
+                                <div class="ps-field">
+                                    <label class="ps-label">调试令牌 (Header: X-Remote-Debug-Token)</label>
+                                    <div class="input-group">
+                                        <input class="form-control font-monospace" :type="remoteDebug.showToken ? 'text' : 'password'"
+                                            :value="remoteDebug.token" readonly style="font-size:0.78rem;">
+                                        <button type="button" class="btn btn-outline-secondary" @click="remoteDebug.showToken = !remoteDebug.showToken" :title="remoteDebug.showToken ? '隐藏' : '显示'">
+                                            <i class="fa-solid" :class="remoteDebug.showToken ? 'fa-eye-slash' : 'fa-eye'"></i>
+                                        </button>
+                                        <button type="button" class="btn btn-outline-primary" @click="copyRemoteDebugToken" :disabled="!remoteDebug.token">
+                                            <i class="fa-solid fa-copy"></i><span class="d-none d-md-inline ms-1">复制</span>
+                                        </button>
+                                        <button type="button" class="btn btn-outline-danger" @click="regenerateRemoteDebugToken" :disabled="remoteDebug.saving">
+                                            <i class="fa-solid fa-rotate"></i><span class="d-none d-md-inline ms-1">重新生成</span>
+                                        </button>
+                                    </div>
+                                    <p class="ps-hint">重新生成后旧令牌立即失效；保存后无需重启面板。</p>
+                                </div>
+                                <div class="ps-field">
+                                    <label class="ps-label">API 基址</label>
+                                    <input class="form-control font-monospace" readonly :value="remoteDebugBaseUrl" style="font-size:0.78rem;">
+                                    <p class="ps-hint mb-0">端点：<code>/info</code>、<code>/instances/:instanceId/state</code>、<code>/instances/:instanceId/emit</code>、<code>/instances/:instanceId/chat</code>、<code>/instances/:instanceId/clear</code></p>
+                                    <p class="ps-hint mb-0" style="word-break:break-all;">示例：<code>curl -H "X-Remote-Debug-Token: &lt;token&gt;" {{ remoteDebugBaseUrl }}/instances/default/state</code></p>
+                                </div>
+                                <div class="ps-field" style="display:flex; gap:8px; align-items:center;">
+                                    <button type="button" class="btn btn-outline-primary btn-sm" @click="loadRemoteDebug" :disabled="remoteDebug.loading">
+                                        <i class="fa-solid fa-rotate me-1"></i>刷新令牌状态
+                                    </button>
+                                    <span v-if="remoteDebug.savedAt" class="small text-success">已保存 {{ formatRemoteDebugTime(remoteDebug.savedAt) }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- 6. 子账号管理 -->
                     <div v-show="activeSettingsTab === 'subaccounts'" class="ps-panel">
                         <div class="ps-panel-head">
@@ -762,6 +820,7 @@ export default {
                 { id: 'security', label: $t('panel_settings.security') || '安全与认证', icon: 'fa-shield-halved' },
                 { id: 'account', label: $t('panel_settings.account_mgmt') || '账户管理', icon: 'fa-user-gear' },
                 { id: 'integrations', label: $t('panel_settings.integrations') || '集成与回调', icon: 'fa-link' },
+                { id: 'remote_debug', label: '远程调试', icon: 'fa-plug-circle-bolt' },
                 { id: 'appearance', label: $t('panel_settings.appearance') || '个性化外观', icon: 'fa-palette' }
             ];
             if (!store.auth.isSubAccount) {
@@ -882,6 +941,75 @@ export default {
 
 
 
+
+        const remoteDebug = reactive({
+            enabled: false,
+            token: '',
+            showToken: false,
+            saving: false,
+            loading: false,
+            savedAt: 0
+        });
+        const remoteDebugBaseUrl = computed(() => `${window.location.origin}/api/remote-debug`);
+        const formatRemoteDebugTime = (ts) => {
+            try { return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false }); } catch (_) { return ''; }
+        };
+        const applyRemoteDebugState = (data) => {
+            if (!data) return;
+            remoteDebug.enabled = !!data.enabled;
+            if (typeof data.token === 'string') remoteDebug.token = data.token;
+        };
+        const loadRemoteDebug = async () => {
+            if (store.auth.isSubAccount) return;
+            remoteDebug.loading = true;
+            try {
+                const res = await api.get('/api/panel/remote-debug');
+                applyRemoteDebugState(res.data);
+            } catch (_) {} finally {
+                remoteDebug.loading = false;
+            }
+        };
+        const saveRemoteDebugEnabled = async () => {
+            if (remoteDebug.saving) return;
+            remoteDebug.saving = true;
+            try {
+                const res = await api.post('/api/panel/remote-debug', { enabled: !!remoteDebug.enabled });
+                applyRemoteDebugState(res.data);
+                remoteDebug.savedAt = Date.now();
+                showToast(remoteDebug.enabled ? '远程调试已启用' : '远程调试已关闭', 'success');
+            } catch (err) {
+                remoteDebug.enabled = !remoteDebug.enabled;
+                showToast(err.response?.data?.error || '保存远程调试设置失败', 'danger');
+            } finally { remoteDebug.saving = false; }
+        };
+        const regenerateRemoteDebugToken = () => {
+            openModal({
+                title: '重新生成远程调试令牌',
+                message: '重新生成后旧令牌将立即失效，确定继续吗？',
+                callback: async () => {
+                    remoteDebug.saving = true;
+                    try {
+                        const res = await api.post('/api/panel/remote-debug', { enabled: !!remoteDebug.enabled, regenerateToken: true });
+                        applyRemoteDebugState(res.data);
+                        remoteDebug.savedAt = Date.now();
+                        showToast('已重新生成远程调试令牌', 'success');
+                    } catch (err) {
+                        showToast(err.response?.data?.error || '生成失败', 'danger');
+                    } finally { remoteDebug.saving = false; }
+                }
+            });
+        };
+        const copyRemoteDebugToken = async () => {
+            const text = remoteDebug.token || '';
+            if (!text) return;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+                else throw new Error('clipboard unavailable');
+                showToast('调试令牌已复制', 'success');
+            } catch (_) {
+                showToast('复制失败，请手动选中复制', 'warning');
+            }
+        };
 
         const loadConfig = async () => {
             try {
@@ -1283,6 +1411,7 @@ export default {
             loadJavaList();
             loadAppearance();
             loadUsers();
+            loadRemoteDebug();
         });
 
         const savedAppearance = reactive({
@@ -1341,6 +1470,7 @@ export default {
             logoInput, bgInput, triggerLogoUpload, triggerBgUpload,
             handleLogoUpload, handleBgUpload, removeLogo, removeBackground,
             activeSettingsTab, settingsTabs, contentRef, showHeaderSave, switchSettingsTab, githubProxyPresets,
+            remoteDebug, remoteDebugBaseUrl, loadRemoteDebug, saveRemoteDebugEnabled, regenerateRemoteDebugToken, copyRemoteDebugToken, formatRemoteDebugTime,
             users, isEditingUser, savingUser, userForm, permissionOptions, translatePermission,
             handle2FAToggle, openCreateUserModal, openEditUserModal, saveUser, deleteUser
         };

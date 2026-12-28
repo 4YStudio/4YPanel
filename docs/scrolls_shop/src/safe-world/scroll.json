@@ -1,0 +1,63 @@
+{
+    "id": "safe-world",
+    "name": {
+        "zh": "世界安全与防爆守护",
+        "en": "Safe World & Anti-Grief"
+    },
+    "version": "2.0.0",
+    "author": "4YStudio",
+    "description": {
+        "zh": "纯净与轻量服务器的世界防护守护者。自动下发与维护生物防爆规则 (禁止苦力怕/末影人破坏方块与地形)，防止火灾蔓延，并实时监控 TNT 爆炸与凋灵破坏日志，守护建筑心血。",
+        "en": "Lightweight world protection for vanilla/modded servers. Enforces anti-explosion rules (Creeper/Enderman mobGriefing false), fire spread prevention, and monitors TNT/wither griefing."
+    },
+    "category": "utility",
+    "icon": "fa-shield-halved",
+    "color": "#10b981",
+    "configSchema": {
+        "disableMobGriefing": {
+            "type": "boolean",
+            "title": "禁止生物破坏方块 (mobGriefing false)",
+            "default": true,
+            "description": "苦力怕爆炸不破坏地形方块，末影人无法偷搬方块，恶魂/凋灵不炸毁方块"
+        },
+        "disableFireSpread": {
+            "type": "boolean",
+            "title": "禁止火焰蔓延 (doFireTick false)",
+            "default": true,
+            "description": "防止雷击或点火导致森林大火与木质建筑被烧毁"
+        },
+        "logExplosions": {
+            "type": "boolean",
+            "title": "监控并告警爆炸事件",
+            "default": true,
+            "description": "监控控制台 TNT、爆炸与实体破坏日志并记录安全告警"
+        },
+        "announceProtection": {
+            "type": "boolean",
+            "title": "玩家进服安全提示",
+            "default": true,
+            "description": "玩家进入服务器后提示当前世界受防爆与防火保护，安心建造"
+        },
+        "enableChatCommand": {
+            "type": "boolean",
+            "title": "启用 !safe 状态查询指令",
+            "default": true,
+            "description": "在聊天栏输入 !safe、!防爆 可查看当前世界安全规则状态"
+        }
+    },
+    "apiVersion": "1",
+    "requires": [
+        "world.gamerules.set",
+        "commands.register"
+    ],
+    "optional": [
+        "world.gamerules.get",
+        "events.world.explosion",
+        "events.player.join",
+        "messages.send"
+    ],
+    "permissions": [
+        "command",
+        "events"
+    ]
+}

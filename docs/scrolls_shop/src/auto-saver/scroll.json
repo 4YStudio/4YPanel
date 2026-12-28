@@ -1,0 +1,85 @@
+{
+    "id": "auto-saver",
+    "name": {
+        "zh": "自动安全存档守护",
+        "en": "Auto Saver & World Guard"
+    },
+    "version": "2.0.1",
+    "author": "4YStudio",
+    "description": {
+        "zh": "定时强制保存世界与玩家数据并刷盘到磁盘 (save-all flush)，有效防止突发崩溃、停电或掉线导致的回档。支持全员离线时触发人走落锁存档，及聊天栏 !save 手动触发。",
+        "en": "Periodically forces world and player data flushing to disk (save-all flush), preventing rollback upon crash. Supports empty-server auto-save and !save chat command."
+    },
+    "category": "tools",
+    "icon": "fa-floppy-disk",
+    "color": "#06b6d4",
+    "configSchema": {
+        "intervalMinutes": {
+            "type": "number",
+            "title": "自动存档周期 (分钟)",
+            "default": 15,
+            "min": 1,
+            "max": 240,
+            "description": "执行自动世界刷盘的间隔时间"
+        },
+        "flushDisk": {
+            "type": "boolean",
+            "title": "强制刷盘写入磁盘 (flush)",
+            "default": true,
+            "description": "开启后使用 save-all flush（立即同步写入物理磁盘），关闭使用普通 save-all"
+        },
+        "notifyMode": {
+            "type": "select",
+            "title": "存档提示方式",
+            "default": "actionbar",
+            "options": [
+                "actionbar",
+                "silent",
+                "chat"
+            ],
+            "description": "actionbar (底部快捷栏微提示，不打扰玩家), silent (静默仅控制台记录), chat (聊天栏广播)"
+        },
+        "notifyMessage": {
+            "type": "string",
+            "title": "存档提示内容",
+            "default": "§a[安全守护] §f服务器世界数据已安全保存并刷盘。",
+            "description": "向玩家展示的安全存档提示"
+        },
+        "saveOnEmpty": {
+            "type": "boolean",
+            "title": "全员离线时自动存档",
+            "default": true,
+            "description": "当最后一名在线玩家退出服务器时，自动执行一次安全存档，人走档安"
+        },
+        "saveOnStart": {
+            "type": "boolean",
+            "title": "服务器就绪后初始化存档",
+            "default": true,
+            "description": "服务端启动成功 15 秒后自动执行一次安全检查与存档"
+        },
+        "enableChatCommand": {
+            "type": "boolean",
+            "title": "启用聊天栏快捷指令",
+            "default": true,
+            "description": "输入 !save 或 保存 可查询存档状态或触发即时保存"
+        }
+    },
+    "apiVersion": "1",
+    "requires": [
+        "server.save",
+        "commands.register"
+    ],
+    "optional": [
+        "messages.actionbar",
+        "messages.send",
+        "events.player.quit",
+        "events.server.start"
+    ],
+    "permissions": [
+        "command",
+        "events",
+        "schedule",
+        "storage",
+        "players"
+    ]
+}

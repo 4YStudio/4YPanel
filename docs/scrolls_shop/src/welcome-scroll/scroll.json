@@ -1,0 +1,68 @@
+{
+    "id": "welcome-scroll",
+    "name": "新手迎宾大标题",
+    "version": "2.0.0",
+    "author": "4YStudio",
+    "description": "当玩家进入服务器时，在屏幕中央展示华丽的全屏金色大标题，并在聊天栏向全服发送欢迎公告。",
+    "icon": "fa-wand-magic-sparkles",
+    "enabled": true,
+    "config": {
+        "title": "欢迎来到服务器！",
+        "subtitle": "祝你游戏愉快，探索开心~",
+        "color": "gold",
+        "showBroadcast": true,
+        "broadcastMessage": "[系统] 欢迎冒险家 §e{player}§r 踏入这片大陆！"
+    },
+    "configSchema": [
+        {
+            "key": "title",
+            "label": "主标题内容",
+            "type": "string",
+            "default": "欢迎来到服务器！"
+        },
+        {
+            "key": "subtitle",
+            "label": "副标题内容",
+            "type": "string",
+            "default": "祝你游戏愉快，探索开心~"
+        },
+        {
+            "key": "color",
+            "label": "主标题颜色",
+            "type": "select",
+            "options": [
+                "gold",
+                "yellow",
+                "aqua",
+                "green",
+                "light_purple",
+                "red",
+                "white"
+            ],
+            "default": "gold"
+        },
+        {
+            "key": "showBroadcast",
+            "label": "聊天框发送全服欢迎",
+            "type": "boolean",
+            "default": true
+        },
+        {
+            "key": "broadcastMessage",
+            "label": "全服欢迎公告格式 ({player} 代表玩家名)",
+            "type": "string",
+            "default": "[系统] 欢迎冒险家 §e{player}§r 踏入这片大陆！"
+        }
+    ],
+    "apiVersion": "1",
+    "requires": [
+        "events.player.join",
+        "messages.title",
+        "messages.send"
+    ],
+    "optional": [],
+    "permissions": [
+        "command",
+        "events"
+    ]
+}

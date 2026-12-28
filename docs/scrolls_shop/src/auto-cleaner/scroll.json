@@ -1,0 +1,55 @@
+{
+    "id": "auto-cleaner",
+    "name": "智能扫地姬",
+    "version": "2.0.0",
+    "author": "4YStudio",
+    "description": "定期清理地面掉落物以优化服务端流畅度，清理前全服倒计时广播预警，避免玩家误删贵重物品。",
+    "icon": "fa-broom",
+    "enabled": true,
+    "config": {
+        "intervalMinutes": 30,
+        "warningSeconds": 60,
+        "warningMessage": "§c[扫地姬] 提示：地面掉落物将在 {sec} 秒后集中清理，请及时捡起贵重物品！",
+        "doneMessage": "§a[扫地姬] 地面垃圾与掉落物已全部清理完毕，服务器重回丝滑！"
+    },
+    "configSchema": [
+        {
+            "key": "intervalMinutes",
+            "label": "清理周期 (分钟)",
+            "type": "number",
+            "min": 5,
+            "max": 240,
+            "default": 30
+        },
+        {
+            "key": "warningSeconds",
+            "label": "提前预警时间 (秒)",
+            "type": "number",
+            "min": 10,
+            "max": 120,
+            "default": 60
+        },
+        {
+            "key": "warningMessage",
+            "label": "预警广播文字 ({sec} 代表秒数)",
+            "type": "string",
+            "default": "§c[扫地姬] 提示：地面掉落物将在 {sec} 秒后集中清理，请及时捡起贵重物品！"
+        },
+        {
+            "key": "doneMessage",
+            "label": "清理完成提示文字",
+            "type": "string",
+            "default": "§a[扫地姬] 地面垃圾与掉落物已全部清理完毕，服务器重回丝滑！"
+        }
+    ],
+    "apiVersion": "1",
+    "requires": [
+        "messages.send",
+        "world.clear_items"
+    ],
+    "optional": [],
+    "permissions": [
+        "command",
+        "schedule"
+    ]
+}

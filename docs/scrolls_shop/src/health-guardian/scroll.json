@@ -1,0 +1,71 @@
+{
+    "id": "health-guardian",
+    "name": {
+        "zh": "健康防沉迷守护",
+        "en": "Health Guardian"
+    },
+    "version": "2.0.0",
+    "author": "4YStudio",
+    "description": {
+        "zh": "精准统计玩家连续在线时长，到达设定时间后通过快捷栏 (ActionBar)、私信与音效发送温和的休息提示。支持玩家聊天框输入 !health 随时查询。",
+        "en": "Tracks player session time and sends friendly rest reminders via ActionBar, private message, and sound. Supports !health chat command."
+    },
+    "icon": "fa-heart-pulse",
+    "color": "#10b981",
+    "category": "utility",
+    "main": "index.js",
+    "defaultEnabled": true,
+    "configSchema": {
+        "remindIntervalMinutes": {
+            "type": "number",
+            "title": "提醒间隔 (分钟)",
+            "default": 60,
+            "min": 1,
+            "max": 720,
+            "description": "每连续游戏多少分钟提醒一次（测试可设为 1 分钟）"
+        },
+        "remindMessage": {
+            "type": "string",
+            "title": "提醒文字模板",
+            "default": "您已连续开荒 {minutes} 分钟啦，站起来活动一下，保护视力哦！",
+            "description": "{minutes} 代表连续在线分钟数，{hours} 代表在线小时数"
+        },
+        "enableActionBar": {
+            "type": "boolean",
+            "title": "快捷栏 (ActionBar) 提示",
+            "default": true,
+            "description": "是否在屏幕底部的快捷栏显示提醒"
+        },
+        "enableChatMessage": {
+            "type": "boolean",
+            "title": "聊天栏私信提示",
+            "default": true,
+            "description": "是否在聊天栏向玩家发送私信提醒，确保不遗漏"
+        },
+        "enableSound": {
+            "type": "boolean",
+            "title": "播放经验球拾取音效",
+            "default": true,
+            "description": "提醒时是否播放清脆的拾取经验球提示音"
+        }
+    },
+    "apiVersion": "1",
+    "requires": [
+        "commands.register",
+        "events.player.join",
+        "events.player.quit",
+        "messages.send"
+    ],
+    "optional": [
+        "messages.actionbar",
+        "messages.sound",
+        "players.list"
+    ],
+    "permissions": [
+        "command",
+        "events",
+        "players",
+        "storage",
+        "schedule"
+    ]
+}

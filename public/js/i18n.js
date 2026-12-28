@@ -148,6 +148,7 @@ export const messages = {
             plugins: '插件管理',
             frp_manager: 'FRP 内网穿透',
             scrolls: '卷轴工坊',
+            scroll_debug: '卷轴调试',
             customize: '自定义侧边栏',
             customize_desc: '调整侧边栏项目的显示和顺序。隐藏的项目仍然可以通过其他方式访问。',
             reset: '恢复默认'
@@ -1707,6 +1708,7 @@ export const messages = {
             plugins: 'Plugins',
             frp_manager: 'FRP Tunnel',
             scrolls: 'Scroll Workshop',
+            scroll_debug: 'Scroll Debugger',
             customize: 'Customize Sidebar',
             customize_desc: 'Adjust visibility and order of sidebar items. Hidden items can still be accessed through other means.',
             reset: 'Reset to Default'

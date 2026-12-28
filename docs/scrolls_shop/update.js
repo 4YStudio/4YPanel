@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const AdmZip = require('adm-zip');
+const { validateScrollPackage, describeErrors } = require('../../bridge');
 
 const SHOP_DIR = __dirname;
 const OUTPUT_FILE = path.join(SHOP_DIR, 'scrolls.json');
@@ -26,6 +27,18 @@ if (fs.existsSync(SHOP_DIR)) {
                 
                 const metaContent = entry.getData().toString('utf8');
                 const meta = JSON.parse(metaContent);
+
+                // 强制兼容层契约校验：旧卷轴 / 旧式直通接口 / 未知能力一律不得进入市场索引
+                const sources = [];
+                for (const item of zip.getEntries()) {
+                    if (!item || item.isDirectory || !/\.(?:js|cjs|mjs)$/i.test(item.entryName || '')) continue;
+                    try { sources.push({ name: item.entryName, code: item.getData().toString('utf8') }); } catch (_) {}
+                }
+                const compat = validateScrollPackage(meta, sources);
+                if (!compat.ok) {
+                    console.warn(`  REJECTED ${file}: ${describeErrors(compat.errors)}`);
+                    continue;
+                }
                 
                 // Extract properties
                 const nameZh = typeof meta.name === 'object' ? meta.name.zh : meta.name;
@@ -56,6 +69,11 @@ if (fs.existsSync(SHOP_DIR)) {
                     configSchema: meta.configSchema || {},
                     permissions: Array.isArray(meta.permissions) ? meta.permissions : [],
                     dependencies: Array.isArray(meta.dependencies) ? meta.dependencies : [],
+                    apiVersion: String(meta.apiVersion),
+                    requires: Array.isArray(meta.requires) ? meta.requires : [],
+                    optional: Array.isArray(meta.optional) ? meta.optional : [],
+                    ...(meta.minVersion ? { minVersion: meta.minVersion } : {}),
+                    ...(meta.maxVersion ? { maxVersion: meta.maxVersion } : {}),
                     fileSize: stat.size,
                     sha256,
                     downloadUrl: `./scrolls_shop/${file}`

@@ -22,6 +22,7 @@ import JavaManager from './components/JavaManager.js';
 import InstanceManager from './components/InstanceManager.js';
 import CustomSelect from './components/CustomSelect.js';
 import ScrollManager from './components/ScrollManager.js';
+import ScrollDebugger from './components/ScrollDebugger.js';
 import { createI18n, messages } from './i18n.js?v=2.4.2';
 import { socket } from './socket.js';
 
@@ -45,7 +46,8 @@ const app = createApp({
         InstanceManager,
         PluginManager,
         CustomSelect,
-        ScrollManager
+        ScrollManager,
+        ScrollDebugger
     },
     setup() {
         const sidebarOpen = ref(false);

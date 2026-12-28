@@ -5,7 +5,7 @@
             "zh": "定时智能公告姬",
             "en": "Auto Announcer"
         },
-        "version": "1.0.1",
+        "version": "2.0.0",
         "author": "4YStudio",
         "description": {
             "zh": "定时循环播报服务器规则、QQ交流群、赞助或温馨提示。支持聊天栏轮播、ActionBar 跑马灯、提示音效，以及玩家进服欢迎展示与聊天栏输入 !rules 快速查阅。",
@@ -59,16 +59,31 @@
                 "description": "玩家输入 !rules、!help、!公告 时向其私信完整公告指引"
             }
         },
-        "permissions": [],
+        "permissions": [
+            "command",
+            "events",
+            "storage",
+            "schedule"
+        ],
         "dependencies": [],
-        "fileSize": 2599,
-        "sha256": "0de89106ffce7fa3a080de1bf9ed8fa0e8563dfdb81356cdc762c2159d83828f",
+        "apiVersion": "1",
+        "requires": [
+            "commands.register",
+            "messages.send"
+        ],
+        "optional": [
+            "messages.actionbar",
+            "messages.sound",
+            "events.player.join"
+        ],
+        "fileSize": 2656,
+        "sha256": "1a285bca1fbbc83c04f5d6a1be54cadbc85f8da067dbcbe8718ca4e9f8b455f0",
         "downloadUrl": "./scrolls_shop/auto-announcer.zip"
     },
     {
         "id": "auto-cleaner",
         "name": "智能扫地姬",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "author": "4YStudio",
         "description": "定期清理地面掉落物以优化服务端流畅度，清理前全服倒计时广播预警，避免玩家误删贵重物品。",
         "category": "tools",
@@ -104,10 +119,19 @@
                 "default": "§a[扫地姬] 地面垃圾与掉落物已全部清理完毕，服务器重回丝滑！"
             }
         ],
-        "permissions": [],
+        "permissions": [
+            "command",
+            "schedule"
+        ],
         "dependencies": [],
-        "fileSize": 1499,
-        "sha256": "859ddb1fe2bed8361e40313058a4de556ef805218b86c7450af756e56b3bd271",
+        "apiVersion": "1",
+        "requires": [
+            "messages.send",
+            "world.clear_items"
+        ],
+        "optional": [],
+        "fileSize": 1590,
+        "sha256": "67973f3f6093c635c2f13227d0b438cccf3a3c2622b28bae497b7dd1c2cdda14",
         "downloadUrl": "./scrolls_shop/auto-cleaner.zip"
     },
     {
@@ -116,7 +140,7 @@
             "zh": "自动安全存档守护",
             "en": "Auto Saver & World Guard"
         },
-        "version": "1.0.1",
+        "version": "2.0.1",
         "author": "4YStudio",
         "description": {
             "zh": "定时强制保存世界与玩家数据并刷盘到磁盘 (save-all flush)，有效防止突发崩溃、停电或掉线导致的回档。支持全员离线时触发人走落锁存档，及聊天栏 !save 手动触发。",
@@ -176,10 +200,27 @@
                 "description": "输入 !save 或 保存 可查询存档状态或触发即时保存"
             }
         },
-        "permissions": [],
+        "permissions": [
+            "command",
+            "events",
+            "schedule",
+            "storage",
+            "players"
+        ],
         "dependencies": [],
-        "fileSize": 2849,
-        "sha256": "feecc208f9c47aba1007552f11b4a4b40aac96a5602d9f8f09b9f3a5143b3e3a",
+        "apiVersion": "1",
+        "requires": [
+            "server.save",
+            "commands.register"
+        ],
+        "optional": [
+            "messages.actionbar",
+            "messages.send",
+            "events.player.quit",
+            "events.server.start"
+        ],
+        "fileSize": 2958,
+        "sha256": "95755c474f59c546037b793744a5c6c3bb94c212eb21fc7c2e4fd0fa79a19d83",
         "downloadUrl": "./scrolls_shop/auto-saver.zip"
     },
     {
@@ -188,7 +229,7 @@
             "zh": "阵亡坐标私信守护",
             "en": "Death Coordinates"
         },
-        "version": "1.0.2",
+        "version": "2.0.1",
         "author": "4YStudio",
         "description": {
             "zh": "玩家阵亡时自动查询阵亡位置与维度，通过私信发送阵亡坐标、死因和回程提示，并在 ActionBar 显示阵亡记录。",
@@ -211,10 +252,23 @@
                 "description": "复活后通过屏幕下方 ActionBar 持续提示阵亡记录"
             }
         },
-        "permissions": [],
+        "permissions": [
+            "command",
+            "events",
+            "players"
+        ],
         "dependencies": [],
-        "fileSize": 2873,
-        "sha256": "5554988b2b86051cddf29dceda7dcf48c5ac015b2f1ae93966c24a02345fa5ad",
+        "apiVersion": "1",
+        "requires": [
+            "events.player.death",
+            "messages.send"
+        ],
+        "optional": [
+            "players.position",
+            "messages.actionbar"
+        ],
+        "fileSize": 1912,
+        "sha256": "d8196422d06fb6fe1c33408bd6abab86897586ef19fae80e2d16689cc4794c14",
         "downloadUrl": "./scrolls_shop/death-coords.zip"
     },
     {
@@ -223,7 +277,7 @@
             "zh": "单人快速跳过夜晚",
             "en": "Fast Sleep"
         },
-        "version": "2.5.2",
+        "version": "2.0.0",
         "author": "4YStudio",
         "description": {
             "zh": "极速零轮询原生事件驱动，彻底告别抽搐抖动与控制台刷屏。玩家躺床上或输入指令即可触发高沉浸式跳夜仪式：全服富文本可点击按钮、ActionBar 进度倒计时与钟声、熬夜否决机制、群星流转日出动效与清晨活力增益。（已适配 Minecraft 26.x 新版数据包与日志格式）",
@@ -304,10 +358,35 @@
                 "description": "允许玩家在聊天栏发送 !sleep、睡觉、!nosleep、熬夜 等自然语言指令"
             }
         },
-        "permissions": [],
+        "permissions": [
+            "command",
+            "events",
+            "players",
+            "schedule"
+        ],
         "dependencies": [],
-        "fileSize": 10635,
-        "sha256": "36a74bff9bde942a397c7f7ba5170f7c3028edff0c31e37394e11cf4902495da",
+        "apiVersion": "1",
+        "requires": [
+            "commands.register",
+            "messages.send"
+        ],
+        "optional": [
+            "messages.actionbar",
+            "messages.title",
+            "messages.sound",
+            "world.time.set",
+            "world.time.add",
+            "world.time.get",
+            "world.gamerules.set",
+            "world.weather.set",
+            "players.effect",
+            "players.list",
+            "events.player.quit",
+            "events.player.join",
+            "events.world.time"
+        ],
+        "fileSize": 5095,
+        "sha256": "730c54af17ac7200ac018b823ec20cdb6247544df6602d0030269ad2b9b1f7e1",
         "downloadUrl": "./scrolls_shop/fast-sleep.zip"
     },
     {
@@ -316,7 +395,7 @@
             "zh": "健康防沉迷守护",
             "en": "Health Guardian"
         },
-        "version": "1.1.1",
+        "version": "2.0.0",
         "author": "4YStudio",
         "description": {
             "zh": "精准统计玩家连续在线时长，到达设定时间后通过快捷栏 (ActionBar)、私信与音效发送温和的休息提示。支持玩家聊天框输入 !health 随时查询。",
@@ -359,10 +438,28 @@
                 "description": "提醒时是否播放清脆的拾取经验球提示音"
             }
         },
-        "permissions": [],
+        "permissions": [
+            "command",
+            "events",
+            "players",
+            "storage",
+            "schedule"
+        ],
         "dependencies": [],
-        "fileSize": 3117,
-        "sha256": "be2fdde031bf1982ee8807159518dc79f90815c4d9eb10f8e5038760087788ca",
+        "apiVersion": "1",
+        "requires": [
+            "commands.register",
+            "events.player.join",
+            "events.player.quit",
+            "messages.send"
+        ],
+        "optional": [
+            "messages.actionbar",
+            "messages.sound",
+            "players.list"
+        ],
+        "fileSize": 2842,
+        "sha256": "0938e4eaed893291b1f79790f4a70274f1564baa0a2eba3c106328bc4ae98706",
         "downloadUrl": "./scrolls_shop/health-guardian.zip"
     },
     {
@@ -371,7 +468,7 @@
             "zh": "玩家成长中心",
             "en": "Player Growth Center"
         },
-        "version": "1.2.0",
+        "version": "2.0.0",
         "author": "4YStudio",
         "description": {
             "zh": "一个卷轴整合玩家成长体系：累计数据与里程碑、每日/每周/赛季任务（10 类每日任务池 + 每日挑战）、每日签到、在线/回归奖励、成就徽章、排行榜与称号，以及每日村民集市（每日全服同款 4 件购买 + 1 件收购，附魔效果展示、双向限购、真实背包扣款，以及普通盲盒 32 / 超级盲盒 64 绿宝石每日随机奖励，附带签到日历与月度全勤、任务宝箱、每日委托悬赏板）；支持 26.4 原生 Dialog 图形界面（旧版本或低版本自动回退聊天文本）；所有命令响应仅私聊。",
@@ -937,13 +1034,46 @@
         "permissions": [
             "command",
             "events",
-            "players",
+            "storage",
             "schedule",
-            "storage"
+            "players"
         ],
         "dependencies": [],
-        "fileSize": 103098,
-        "sha256": "3e8a1a93085c24489fd127684d3cb1533343c0c56ae82c985d8307846d5e621c",
+        "apiVersion": "1",
+        "requires": [
+            "commands.register",
+            "messages.send",
+            "players.give",
+            "players.list",
+            "players.stats"
+        ],
+        "optional": [
+            "messages.actionbar",
+            "messages.title",
+            "messages.sound",
+            "messages.broadcast",
+            "ui.dialog",
+            "scoreboard.read",
+            "scoreboard.write",
+            "players.position",
+            "players.effect",
+            "players.food",
+            "players.xp",
+            "players.health",
+            "players.game_mode.read",
+            "players.count_item",
+            "players.remove_item",
+            "teams.write",
+            "events.player.join",
+            "events.player.quit",
+            "events.player.death",
+            "events.server.start",
+            "events.server.stop",
+            "events.server.saved",
+            "world.time.get"
+        ],
+        "fileSize": 101993,
+        "sha256": "c717983c4afb3633e048157bd0242c76c8ab87ed29a3caea5e1496f8d7fc9bc1",
         "downloadUrl": "./scrolls_shop/player-growth.zip"
     },
     {
@@ -952,7 +1082,7 @@
             "zh": "玩家互助传送",
             "en": "Player Teleport Requests"
         },
-        "version": "1.0.0",
+        "version": "2.0.0",
         "author": "4YStudio",
         "description": {
             "zh": "玩家可通过 !tp <玩家> 向在线玩家发起传送请求，对方输入 !apply 同意后请求者直接传送到对方身边，也可用 !deny 拒绝。",
@@ -996,8 +1126,19 @@
             "schedule"
         ],
         "dependencies": [],
-        "fileSize": 3952,
-        "sha256": "0a2ed8ddc4478b65e963d16d533bdfb45a6933152fbe5fe4a7d4239e96effc3b",
+        "apiVersion": "1",
+        "requires": [
+            "commands.register",
+            "players.list",
+            "players.teleport",
+            "messages.send"
+        ],
+        "optional": [
+            "messages.sound",
+            "events.player.quit"
+        ],
+        "fileSize": 3751,
+        "sha256": "45e70a227dad21b02e07ce241f4c12c454e6051c04f8e1ba17455cf5b9479205",
         "downloadUrl": "./scrolls_shop/player-teleport.zip"
     },
     {
@@ -1006,7 +1147,7 @@
             "zh": "世界安全与防爆守护",
             "en": "Safe World & Anti-Grief"
         },
-        "version": "1.1.1",
+        "version": "2.0.0",
         "author": "4YStudio",
         "description": {
             "zh": "纯净与轻量服务器的世界防护守护者。自动下发与维护生物防爆规则 (禁止苦力怕/末影人破坏方块与地形)，防止火灾蔓延，并实时监控 TNT 爆炸与凋灵破坏日志，守护建筑心血。",
@@ -1047,16 +1188,30 @@
                 "description": "在聊天栏输入 !safe、!防爆 可查看当前世界安全规则状态"
             }
         },
-        "permissions": [],
+        "permissions": [
+            "command",
+            "events"
+        ],
         "dependencies": [],
-        "fileSize": 2490,
-        "sha256": "efcf60c122c5bd71f4c2268ff7386d885201f3434eb490ad85b6a91a9c72f075",
+        "apiVersion": "1",
+        "requires": [
+            "world.gamerules.set",
+            "commands.register"
+        ],
+        "optional": [
+            "world.gamerules.get",
+            "events.world.explosion",
+            "events.player.join",
+            "messages.send"
+        ],
+        "fileSize": 2675,
+        "sha256": "a3fd474a54323b4164f281fdbe2a3793967c090af5f70df1b426f6f7f267ad97",
         "downloadUrl": "./scrolls_shop/safe-world.zip"
     },
     {
         "id": "welcome-scroll",
         "name": "新手迎宾大标题",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "author": "4YStudio",
         "description": "当玩家进入服务器时，在屏幕中央展示华丽的全屏金色大标题，并在聊天栏向全服发送欢迎公告。",
         "category": "interactive",
@@ -1103,10 +1258,20 @@
                 "default": "[系统] 欢迎冒险家 §e{player}§r 踏入这片大陆！"
             }
         ],
-        "permissions": [],
+        "permissions": [
+            "command",
+            "events"
+        ],
         "dependencies": [],
-        "fileSize": 1470,
-        "sha256": "3b5ebf9df5025926476431719702e24204a5a972aaf221654445429ab39a4624",
+        "apiVersion": "1",
+        "requires": [
+            "events.player.join",
+            "messages.title",
+            "messages.send"
+        ],
+        "optional": [],
+        "fileSize": 1630,
+        "sha256": "b0c49769dd4782270f382073263eea7160d2ee7f2820a7d917025167c3786dd3",
         "downloadUrl": "./scrolls_shop/welcome-scroll.zip"
     }
 ]

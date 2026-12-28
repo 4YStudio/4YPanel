@@ -1,0 +1,63 @@
+{
+    "id": "player-teleport",
+    "name": {
+        "zh": "玩家互助传送",
+        "en": "Player Teleport Requests"
+    },
+    "version": "2.0.0",
+    "author": "4YStudio",
+    "description": {
+        "zh": "玩家可通过 !tp <玩家> 向在线玩家发起传送请求，对方输入 !apply 同意后请求者直接传送到对方身边，也可用 !deny 拒绝。",
+        "en": "Lets players send teleport requests with !tp <player>; the target accepts with !apply to teleport the requester to them, or declines with !deny."
+    },
+    "icon": "fa-people-arrows",
+    "color": "#06b6d4",
+    "category": "interactive",
+    "main": "index.js",
+    "defaultEnabled": true,
+    "configSchema": {
+        "requestTimeoutSeconds": {
+            "type": "number",
+            "title": "传送请求有效期 (秒)",
+            "default": 60,
+            "min": 10,
+            "max": 600
+        },
+        "cooldownSeconds": {
+            "type": "number",
+            "title": "同一玩家发送请求冷却 (秒)",
+            "default": 5,
+            "min": 0,
+            "max": 300
+        },
+        "maxPendingPerTarget": {
+            "type": "number",
+            "title": "每位玩家最多同时收到的请求数",
+            "default": 5,
+            "min": 1,
+            "max": 30
+        },
+        "enableSound": {
+            "type": "boolean",
+            "title": "收到请求/同意/拒绝时播放提示音",
+            "default": true
+        }
+    },
+    "permissions": [
+        "command",
+        "events",
+        "players",
+        "schedule"
+    ],
+    "apiVersion": "1",
+    "requires": [
+        "commands.register",
+        "players.list",
+        "players.teleport",
+        "messages.send"
+    ],
+    "optional": [
+        "messages.sound",
+        "events.player.quit"
+    ]
+}

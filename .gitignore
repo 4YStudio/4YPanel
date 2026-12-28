@@ -2,6 +2,7 @@
 node_modules/
 instances/
 temp*/
+tmp/
 
 # Logs
 logs/
@@ -12,7 +13,10 @@ yarn-error.log*
 pnpm-debug.log*
 
 # Build Artifacts & Binaries
+dist/
 dist_build/
+out/
+release/
 MWP-*
 4YPanel-*
 node-*
@@ -22,12 +26,18 @@ node-*
 *.7z
 *.dmg
 *.node
+*.bak
+*.new
 
 # Generated Assets
 logo.ico
 
 # Runtime Data & Configuration
+.env
+.env.*
 .trae/
+.vscode/
+.idea/
 plugins/
 data/
 mc_server/

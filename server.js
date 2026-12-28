@@ -36,9 +36,9 @@ try {
 } catch (_) {}
 
 const pkgInfo = (() => {
-    try { return require('./package.json'); } catch (e) { return { version: '2.6.17' }; }
+    try { return require('./package.json'); } catch (e) { return { version: '3.0.0' }; }
 })();
-const APP_VERSION = pkgInfo.version || '2.6.17';
+const APP_VERSION = pkgInfo.version || '3.0.0';
 const STARTUP_TIME = Date.now();
 const APP_CODENAME = 'Universal Multi-Architecture Support';
 const MODRINTH_UA = `CloudSpeak/4YPanel/${APP_VERSION} (henvei@cloudspeak.com)`;
@@ -477,7 +477,9 @@ const DEFAULT_CONFIG = {
     monitorInterval: 2000,
     javaPath: 'java',
     githubProxy: '',
-    sessionSecret: ''
+    sessionSecret: '',
+    remoteDebugEnabled: false,
+    remoteDebugToken: ''
 };
 
 
@@ -803,10 +805,13 @@ if (!appConfig.sessionSecret) {
 if (!appConfig.cliSecret) {
     appConfig.cliSecret = crypto.randomBytes(32).toString('hex');
 }
+if (!appConfig.remoteDebugToken) {
+    appConfig.remoteDebugToken = crypto.randomBytes(28).toString('hex');
+}
 
 // 立即保存配置文件
 const fileConfig = fs.existsSync(CONFIG_FILE) ? fs.readJsonSync(CONFIG_FILE) : null;
-if (!fileConfig || !appConfig.cliSecret || !fileConfig.host) {
+if (!fileConfig || !appConfig.cliSecret || !fileConfig.host || !fileConfig.remoteDebugToken || fileConfig.remoteDebugEnabled === undefined) {
     fs.ensureDirSync(DATA_DIR);
     fs.writeJsonSync(CONFIG_FILE, appConfig, { spaces: 2 });
 }
@@ -1952,6 +1957,45 @@ if (!isSingleProcess && cluster.isPrimary) {
         return clean.replace(/^[^\w.*-]+|[^\w.*-]+$/g, '').trim();
     };
 
+    // 控制台日志批量刷出：短时间内的多条日志合并为一次 socket 广播与一次磁盘追加，
+    // 避免卷轴高频指令回显时每个 stdout chunk 都触发 open/write/close 与全量广播。
+    const pendingConsoleBatches = new Map();
+    const CONSOLE_BATCH_DELAY_MS = 40;
+    const CONSOLE_BATCH_MAX_CHARS = 16 * 1024;
+    const flushConsoleBatch = (instanceId) => {
+        const batch = pendingConsoleBatches.get(instanceId);
+        if (!batch) return;
+        pendingConsoleBatches.delete(instanceId);
+        if (batch.timer) clearTimeout(batch.timer);
+        if (!batch.text) return;
+        const text = batch.text;
+        try { io.emit(`console:${instanceId}`, text); } catch (_) {}
+        // For backward compatibility with single-instance frontend (temp)
+        if (instanceId === instanceConfig.activeInstanceId) {
+            try { io.emit('console', text); } catch (_) {}
+        }
+        const instDir = getInstanceDir(instanceId);
+        if (instDir) {
+            fs.appendFile(path.join(instDir, 'panel.log'), text, () => { });
+        }
+    };
+    const queueConsoleDisplay = (instanceId, text) => {
+        let batch = pendingConsoleBatches.get(instanceId);
+        if (!batch) {
+            batch = { text: '', timer: null };
+            pendingConsoleBatches.set(instanceId, batch);
+        }
+        batch.text += text;
+        if (batch.text.length >= CONSOLE_BATCH_MAX_CHARS) {
+            flushConsoleBatch(instanceId);
+            return;
+        }
+        if (!batch.timer) {
+            batch.timer = setTimeout(() => flushConsoleBatch(instanceId), CONSOLE_BATCH_DELAY_MS);
+            if (typeof batch.timer.unref === 'function') batch.timer.unref();
+        }
+    };
+
     const appendLog = (instanceId, msg) => {
         // 卷轴系统开启「隐藏指令输出」时，过滤面板控制台/日志中的卷轴指令回显及其服务端响应；
         // 过滤仅作用于展示层，原始日志仍会继续分发给卷轴与插件事件处理器。
@@ -1971,22 +2015,15 @@ if (!isSingleProcess && cluster.isPrimary) {
             if (state.logHistory.length > MAX_LOG_HISTORY + 100) {
                 state.logHistory.splice(0, state.logHistory.length - MAX_LOG_HISTORY);
             }
-
-            // Emit to instance-specific channel
-            io.emit(`console:${instanceId}`, displayMsg);
-            // For backward compatibility with single-instance frontend (temp)
-            if (instanceId === instanceConfig.activeInstanceId) io.emit('console', displayMsg);
-
-            const instDir = getInstanceDir(instanceId);
-            if (instDir) {
-                fs.appendFile(path.join(instDir, 'panel.log'), displayMsg, () => { });
-            }
+            queueConsoleDisplay(instanceId, displayMsg);
         }
 
         // Notify plugin system's log handlers (正常化 26.x 的 System chat / 时间 / 规则输出，兼容旧正则)
         const normalizedLog = normalizeMinecraftLogLine(msg);
         if (pluginLoader.notifyLogHandlers) pluginLoader.notifyLogHandlers(instanceId, normalizedLog);
-        if (scrollEngine) scrollEngine.handleConsoleLog(instanceId, normalizedLog);
+        // 面板自身生成的卷轴指令回显行不必再回灌给卷轴 onLog，避免自产自销的反馈循环
+        const isScrollEcho = typeof msg === 'string' && msg.startsWith('> [卷轴]');
+        if (scrollEngine && !isScrollEcho) scrollEngine.handleConsoleLog(instanceId, normalizedLog, true);
     };
 
 
@@ -2119,10 +2156,135 @@ if (!isSingleProcess && cluster.isPrimary) {
         instancesState,
         getActiveInstanceId: () => instanceConfig.activeInstanceId,
         appendLog,
+        getLogs: (iid) => {
+            try { const st = getOrCreateInstanceState(iid); return st && Array.isArray(st.logHistory) ? st.logHistory.slice(-150) : []; } catch (_) { return []; }
+        },
         io
     });
     scrollEngine.init().catch(err => console.error('[ScrollEngine] 初始化异常:', err));
     scrollEngine.registerRoutes(app, requireAuth, withInstance, requirePermission);
+
+    // --- 远程调试（供外部脚本/开发者实机测试卷轴；独立令牌鉴权，需在面板设置中启用） ---
+    const getInstanceStateSafe = (iid) => {
+        if (!instancesState) return null;
+        return typeof instancesState.get === 'function' ? instancesState.get(iid) : instancesState[iid];
+    };
+    const requireRemoteDebugToken = (req, res, next) => {
+        if (!appConfig.remoteDebugEnabled) {
+            return res.status(403).json({ error: '远程调试未启用，请先在面板设置 → 远程调试中开启' });
+        }
+        const token = String(req.headers['x-remote-debug-token'] || '');
+        const expected = String(appConfig.remoteDebugToken || '');
+        let ok = false;
+        try {
+            if (token && expected && token.length === expected.length) {
+                ok = crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected));
+            }
+        } catch (_) { ok = false; }
+        if (!ok) return res.status(401).json({ error: '远程调试令牌无效' });
+        next();
+    };
+    const remoteInstanceExists = (instanceId) => (instanceConfig.instances || []).some(i => i && i.id === instanceId);
+
+    app.get('/api/panel/remote-debug', requirePermission('panel.settings'), (req, res) => {
+        res.json({
+            enabled: !!appConfig.remoteDebugEnabled,
+            token: appConfig.remoteDebugToken || '',
+            baseUrl: '/api/remote-debug'
+        });
+    });
+
+    app.post('/api/panel/remote-debug', requirePermission('panel.settings'), async (req, res) => {
+        try {
+            const body = req.body || {};
+            if (body.enabled !== undefined) appConfig.remoteDebugEnabled = !!body.enabled;
+            if (body.regenerateToken === true || !appConfig.remoteDebugToken) {
+                appConfig.remoteDebugToken = crypto.randomBytes(28).toString('hex');
+            }
+            await fs.writeJson(CONFIG_FILE, appConfig, { spaces: 2 });
+            res.json({ success: true, enabled: !!appConfig.remoteDebugEnabled, token: appConfig.remoteDebugToken || '', baseUrl: '/api/remote-debug' });
+        } catch (err) {
+            res.status(500).json({ error: '保存远程调试设置失败: ' + err.message });
+        }
+    });
+
+    app.get('/api/remote-debug/info', requireRemoteDebugToken, (req, res) => {
+        try {
+            const instances = (instanceConfig.instances || []).map(inst => {
+                const state = getInstanceStateSafe(inst.id) || {};
+                let scrolls = [];
+                try {
+                    scrolls = scrollEngine.getAllScrolls(inst.id).map(sc => ({
+                        id: sc.id, name: sc.name, version: sc.version, apiVersion: sc.apiVersion,
+                        enabled: sc.enabled, active: sc.active, compatible: sc.compatible
+                    }));
+                } catch (_) {}
+                return {
+                    id: inst.id,
+                    name: inst.name,
+                    status: state.status || 'stopped',
+                    isRunning: !!(state.process && !state.process.killed),
+                    onlinePlayers: state.onlinePlayers ? state.onlinePlayers.size : 0,
+                    scrolls
+                };
+            });
+            res.json({
+                success: true,
+                panel: { name: '4YPanel', version: typeof APP_VERSION !== 'undefined' ? APP_VERSION : 'unknown' },
+                time: Date.now(),
+                instances
+            });
+        } catch (err) {
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    app.get('/api/remote-debug/instances/:instanceId/state', requireRemoteDebugToken, (req, res) => {
+        const iid = req.params.instanceId;
+        if (!remoteInstanceExists(iid)) return res.status(404).json({ error: '实例不存在' });
+        try {
+            res.json(scrollEngine.getDebugState(iid));
+        } catch (err) {
+            res.status(500).json({ error: err.message });
+        }
+    });
+
+    app.post('/api/remote-debug/instances/:instanceId/emit', requireRemoteDebugToken, (req, res) => {
+        const iid = req.params.instanceId;
+        if (!remoteInstanceExists(iid)) return res.status(404).json({ error: '实例不存在' });
+        try {
+            const body = req.body || {};
+            const eventName = String(body.event || body.eventName || '').trim();
+            if (!eventName) return res.status(400).json({ error: '缺少事件名 event' });
+            const result = scrollEngine.emitDebugEvent(iid, eventName, body.payload || {});
+            res.json({ ...result, state: scrollEngine.getDebugState(iid) });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/remote-debug/instances/:instanceId/chat', requireRemoteDebugToken, (req, res) => {
+        const iid = req.params.instanceId;
+        if (!remoteInstanceExists(iid)) return res.status(404).json({ error: '实例不存在' });
+        try {
+            const body = req.body || {};
+            const result = scrollEngine.debugSimulateChat(iid, body.player, body.message);
+            res.json({ ...result, state: scrollEngine.getDebugState(iid) });
+        } catch (err) {
+            res.status(400).json({ success: false, error: err.message });
+        }
+    });
+
+    app.post('/api/remote-debug/instances/:instanceId/clear', requireRemoteDebugToken, (req, res) => {
+        const iid = req.params.instanceId;
+        if (!remoteInstanceExists(iid)) return res.status(404).json({ error: '实例不存在' });
+        try {
+            const result = scrollEngine.clearDebugState(iid);
+            res.json({ ...result, state: scrollEngine.getDebugState(iid) });
+        } catch (err) {
+            res.status(500).json({ error: err.message });
+        }
+    });
 
     const getPluginPermission = (pluginId) => {
         if (pluginId.includes('backup')) {
@@ -3608,6 +3770,9 @@ threaded_server_support=false
             if (config.sessionSecret) {
                 config.sessionSecret = '***HIDDEN***';
             }
+            // 远程调试令牌仅通过专用的 panel.settings 权限接口返回
+            delete config.remoteDebugToken;
+            delete config.remoteDebugEnabled;
             res.json(config);
         } catch (e) {
             res.status(500).json({ error: e.message });
@@ -7475,6 +7640,31 @@ threaded_server_support=false
         appendLog(instanceId, '[系统] --- 正在启动服务器 ---\n');
         appendLog(instanceId, `[系统] 使用 Java: ${javaPath} (版本: ${javaVer})\n`);
 
+        // 兼容层：为启用了卷轴的实例注入原生通道配置（MSMP + RCON，仅 127.0.0.1）；
+        // 若已无启用的兼容卷轴，则恢复此前注入的配置，避免遗留不必要的本机管理端口。
+        try {
+            const enabledCount = scrollEngine ? scrollEngine.countEnabledScrolls(instanceId) : 0;
+            const bridgeConfig = require('./bridge/config.js');
+            if (enabledCount > 0) {
+                await bridgeConfig.ensureRconConfig(instDir);
+                let smpOk = true;
+                try {
+                    const { supportsMsmpVersion } = require('./bridge/adapters/smp.js');
+                    smpOk = supportsMsmpVersion(mcVersion);
+                } catch (_) {}
+                if (smpOk) {
+                    await bridgeConfig.ensureManagementConfig(instDir);
+                } else {
+                    // 旧版本不支持 MSMP：若之前注入过则恢复配置
+                    try { if (bridgeConfig.hasInjectedBridgeConfig(instDir)) bridgeConfig.restoreManagementConfig(instDir); } catch (_) {}
+                }
+            } else if (bridgeConfig.hasInjectedBridgeConfig(instDir)) {
+                bridgeConfig.restoreAllBridgeConfig(instDir);
+            }
+        } catch (err) {
+            appendLog(instanceId, `[卷轴桥] 原生通道配置注入失败（将使用降级模式）: ${err.message}\n`);
+        }
+
         try {
             let spawnCmd, spawnArgs, spawnOpts = { cwd: instDir };
             // 让 Forge/NeoForge 的 run.sh / run.bat 也使用面板选择的 Java，而不是系统 PATH 中的默认 Java
@@ -7568,6 +7758,7 @@ threaded_server_support=false
                     // 指令反馈是否静默交由卷轴引擎按实例策略决定（默认智能模式：无卷轴时不影响服务器）
                     if (scrollEngine) {
                         scrollEngine.handleServerStart(instanceId);
+                        scrollEngine.connectInstanceBridge(instanceId).catch(() => {});
                     }
                 } else if (instState.status !== 'stopped' && /(?:Stopping (?:the )?server|Saving worlds|Saving players|Closing Server)/i.test(line)) {
                     instState.status = 'stopping';
@@ -7711,6 +7902,9 @@ threaded_server_support=false
 
             instState.process.on('error', (err) => {
                 appendLog(instanceId, `[严重错误] 启动失败: ${err.message}\n`);
+                if (scrollEngine) {
+                    try { scrollEngine.closeInstanceBridge(instanceId); } catch (_) {}
+                }
                 instState.status = 'stopped';
                 instState.process = null;
                 instState.stopping = false;
@@ -7719,6 +7913,9 @@ threaded_server_support=false
 
             instState.process.on('close', async (code) => {
                 appendLog(instanceId, `[系统] --- 服务器已停止 (Code ${code}) ---\n`);
+                if (scrollEngine) {
+                    try { scrollEngine.closeInstanceBridge(instanceId); } catch (_) {}
+                }
                 
                 // 异常关闭且非主动作业时执行崩溃原因诊断
                 if (code !== 0 && !instState.stopping) {

@@ -1,5 +1,44 @@
 # 4YPanel 更新日志
 
+## [3.0.0] - 2026-12-29
+
+- **版本更新：由 `2.6.17` 提升至 `3.0.0`（大版本）**
+  - 构建产物名同步更新为 `4YPanel-300-linux-x64` / `4YPanel-300-linux-arm64`。
+
+- **卷轴兼容层（Scroll Bridge）上线（重大架构升级）**：
+  - 新增 `bridge/` 兼容层目录并打包进发行版：官方 MSMP（Server Management Protocol，1.21.9+/26.x）→ RCON → 数据包采样器 → 扩展适配器（`4ypanel:*` 自定义命名空间、MSMP Enhanced / console:send 检测）→ 内部 Legacy 五层适配，自动降级；
+  - 卷轴侧统一语义 API（`players / world / server / messages / events / capabilities / mc`），统一错误模型与版本能力矩阵；旧式直通接口（sendCommand/onLog/broadcast 等）不再对卷轴暴露；
+  - 强制 manifest v2：`apiVersion: "1"` + `requires / optional` 能力声明，上传/市场/加载三入口校验并拒绝旧卷轴；
+  - 自动注入/恢复本机 loopback 的 MSMP 与 RCON 配置（随机端口/密码，实例停止或关闭卷轴后恢复），管理端口不暴露公网；
+  - 新增数据包采样器（按需部署 tick 函数采样位置/维度/血量/饱食度/经验/时间）、stats 文件读取、MSMP 管理接口（白名单/OP/封禁/IP 封禁/设置/gamerule）、记分板/队伍/对话框/物品计数等语义接口；
+  - 卷轴引擎性能与稳定性优化：设置缓存、指令限流、stdin 守护、日志管线门控、定时器/休眠取消与重叠保护、异步防抖存储写、控制台日志批量刷出。
+
+- **新增「卷轴调试台」页面与调试 API**：
+  - 实时查看实例兼容层五层状态（MSMP / RCON / 数据包采样器 / 扩展通道 / 能力清单与支持层）；
+  - 查看每个卷轴的运行状态、语义监听、定时器、注册命令、存储键数量、能力满足情况、API 调用统计与错误记录；
+  - 提供语义事件注入与模拟玩家聊天输入，实时观察事件流 / API 调用流 / 指令执行通道（extension/rcon/stdin）/ 错误流 / 实例日志，用于开发调试与优化卷轴及兼容层。
+
+- **新增「面板设置 → 远程调试」**：
+  - 面板设置新增「远程调试」标签页：可启用/停用远程调试、查看与复制令牌、重新生成令牌，并提供远程 Base URL 与 curl 示例；
+  - 远程调试令牌持久化于 `data/config.json`（不会通过 `/api/panel/config` 下发），请求需携带 `X-Remote-Debug-Token` 并使用 `timingSafeEqual` 校验；
+  - 新增 `/api/remote-debug/info`、`/api/remote-debug/instances/:instanceId/{state,emit,chat,clear}`：支持跨网段直连查看兼容层五层状态、能力清单/卷轴状态、注入语义事件与模拟聊天、清理调试遥测，方便卷轴开发者远程实机调试。
+
+- **全部 10 个商店卷轴迁移至 Bridge API v1（2.0.0）**：
+  - `welcome-scroll`、`auto-announcer`、`auto-cleaner`、`auto-saver`、`safe-world`、`health-guardian`、`player-teleport`、`death-coords`、`fast-sleep`、`player-growth` 全部重写并重新上架；
+  - `player-growth` 移除全部命令拼接/日志解析：实时击杀与 Dialog 触发改走记分板语义接口，坐标距离走玩家状态查询，集市交易走物品查询/移除接口，称号队伍走队伍接口，Dialog 走 `messages.dialog`；无对应能力时自动降级为聊天菜单/统计文件。
+
+- **修复卷轴 Dialog 按钮点击失效 / 界面无法打开（RCON 断线重连与长度限制）**：
+  - 根因一：RCON 连接在服务端 `reload` 或异常断开后没有自动重连，能力表随之丢失 `scoreboard.read`，`player-growth` 停止轮询 `pg_ui`，表现为点击按钮后旧窗口关闭但新页面不打开；`RconClient` 现支持指数退避自动重连（主动 `close()` 不重连），重连后能力与状态自动恢复，状态接口不再残留旧错误；
+  - 根因二：实测 Minecraft 服务端 RCON 单包上限约 **1460 字节**（1400 字节命令可通过，1450 字节服务端直接关闭连接），而成长中心主菜单/任务页/集市等 `dialog show` 命令约 1.6–7.4 KB；此前按 4096/4000 字节判断导致长 Dialog 命令仍走 RCON，被服务端断开且不执行，表现为 `!growth` 打不开或点击按钮无法跳转；现超过 **1200 字节** 的命令统一改走实例 stdin 控制台通道，RCON 客户端本地拒绝超长命令，短命令与需要回包的查询继续走 RCON；
+  - 根因三：命令写入 RCON 后连接断开会被误判失败并回退 stdin 重复执行，导致 Dialog 重复弹窗；现区分「已写入 socket」与「排队中未发送」——已写入的命令标记 `requestSent` 并按已送达处理不再重试，排队未发送的命令仍可安全回退；
+  - 测试：`M8` 增至 16 项、`M12` 的 RCON mock 按真实 1460 字节上限模拟断连并断言不会发送超长包；全套 **117** 项测试通过；线上实机验证 `!growth` 打开、按钮跳转、RCON 全程保持连接及断线自动恢复均正常。
+
+- **修复阵亡坐标卷轴权限缺失（death-coords / auto-saver 2.0.1）**：
+  - 根因：`death-coords` 迁移后 `manifest.permissions` 仅声明 `command / events`，但玩家阵亡时会调用 `players.get`（`players.position`）查询坐标，兼容层权限门禁拒绝并报「卷轴未声明权限 "players"」，导致阵亡坐标私信流程中断；审计还发现 `auto-saver` 离线检测使用 `players.list()` 也漏声明 `players`；
+  - 修复：两个卷轴 `permissions` 补充 `"players"` 并升级为 `2.0.1`，重新打包 `death-coords.zip` / `auto-saver.zip` 与 `scrolls.json`；
+  - 新增静态权限审计测试：扫描全部商店卷轴源码使用的权限分组，校验每个卷轴的 `manifest.permissions` 必须覆盖；`M5` 增至 10 项；
+  - 线上 `default` 实例 `death-coords` 已热更新并验证：模拟 `player.death` 无权限错误，`players.get / messages.send / messages.actionbar` 均正常执行。
+
 ## [2.6.17] - 2026-12-28
 
 - **版本更新：由 `2.6.16` 提升至 `2.6.17`**

@@ -8,7 +8,8 @@ const BUILTIN_ITEMS = [
     { id: 'mods', view: 'mods', icon: 'fa-microchip', labelKey: 'sidebar.mods' },
     { id: 'files', view: 'files', icon: 'fa-folder-open', labelKey: 'sidebar.files' },
     { id: 'players', view: 'players', icon: 'fa-users', labelKey: 'sidebar.players' },
-    { id: 'scrolls', view: 'scrolls', icon: 'fa-scroll', labelKey: 'sidebar.scrolls' }
+    { id: 'scrolls', view: 'scrolls', icon: 'fa-scroll', labelKey: 'sidebar.scrolls' },
+    { id: 'scroll-debug', view: 'scroll-debug', icon: 'fa-bug', labelKey: 'sidebar.scroll_debug' }
 ];
 
 const ITEM_PERMISSIONS = {
@@ -16,7 +17,8 @@ const ITEM_PERMISSIONS = {
     'mods': 'instance.mods',
     'files': 'instance.files',
     'players': 'instance.players',
-    'scrolls': 'instance.properties'
+    'scrolls': 'instance.properties',
+    'scroll-debug': 'instance.properties'
 };
 
 const getPluginPermission = (id) => {

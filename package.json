@@ -1,6 +1,6 @@
 {
   "name": "4ypanel",
-  "version": "2.6.17",
+  "version": "3.0.0",
   "description": "4YPanel - A modern, lightweight, high-performance web panel for Minecraft servers.",
   "main": "index.js",
   "bin": "server.js",
@@ -12,7 +12,9 @@
     "build:market": "node docs/plugins_shop/update.js && node docs/scrolls_shop/update.js",
     "build:scrolls-shop": "node docs/scrolls_shop/update.js",
     "create:scroll": "node scripts/create-scroll.js",
-    "sim:scroll": "node scripts/scroll-simulator.js"
+    "sim:scroll": "node scripts/scroll-simulator.js",
+    "lint:scroll": "node scripts/lint-scroll.js",
+    "test:scroll": "node scripts/test-scroll-bridge.js && node scripts/test-scroll-bridge-m2.js && node scripts/test-scroll-bridge-m3.js && node scripts/test-scroll-bridge-m4.js && node scripts/test-scroll-bridge-m5.js && node scripts/test-scroll-bridge-m6.js && node scripts/test-scroll-bridge-m7.js && node scripts/test-scroll-bridge-m8.js && node scripts/test-scroll-bridge-m9.js && node scripts/test-scroll-bridge-m10.js && node scripts/test-scroll-bridge-m11.js && node scripts/test-scroll-bridge-m12.js && node scripts/test-scroll-bridge-m13.js"
   },
   "keywords": [
     "minecraft",

@@ -14,6 +14,18 @@ const AdmZip = require('adm-zip');
 const multer = require('multer');
 const axios = require('axios');
 const { adaptCommand, normalizeMinecraftLogLine, getServerVersion, isModernMcVersion } = require('./mc-compat.js');
+const {
+    ERROR_CODES,
+    validateManifest,
+    validateScrollPackage,
+    validateScrollDirectory,
+    scanSourceCode,
+    scanScrollDirectory,
+    describeErrors
+} = require('./bridge');
+const { applySemanticApi } = require('./bridge/context.js');
+const { createRuntime } = require('./bridge/runtime.js');
+const { normalizeDeathReason, EVENT_NAMES } = require('./bridge/translate/events.js');
 const crypto = require('crypto');
 
 function sanitizeScrollId(raw) {
@@ -131,6 +143,13 @@ const SCROLL_COMMAND_RESPONSE_RULES = [
 ];
 const SCROLL_RECENT_COMMAND_WINDOW_MS = 10000;
 
+// 卷轴卸载时用于中止挂起的 sleep()，让卷轴内部 async 流程能及时退出
+function createScrollCancelError() {
+    const err = new Error('scroll unloaded');
+    err.__scrollCancelled = true;
+    return err;
+}
+
 class ScrollEngine {
     constructor(options = {}) {
         this.projectRoot = options.projectRoot || process.cwd();
@@ -140,6 +159,7 @@ class ScrollEngine {
         this.instancesState = options.instancesState || null;
         this.getActiveInstanceId = options.getActiveInstanceId || (() => 'default');
         this.appendLog = options.appendLog || null;
+        this.getLogs = typeof options.getLogs === 'function' ? options.getLogs : (() => []);
         this.io = options.io || null;
         this.getMcVersion = options.getServerVersion || ((iid, state) => getServerVersion(this.resolveInstanceDir(iid), state));
 
@@ -162,6 +182,9 @@ class ScrollEngine {
         this._settingsCache = new Map();
         // 最近发送的卷轴后台指令（用于识别并隐藏对应的服务端控制台回显）
         this._recentCommands = new Map();
+        // 实例级指令限流令牌桶（防止异常脚本把服务端主线程打满）
+        this._cmdRate = new Map();
+        this._cmdRateWarnAt = new Map();
     }
 
     /**
@@ -203,6 +226,13 @@ class ScrollEngine {
     getInstanceSettings(instanceId) {
         const iid = instanceId || this.getActiveInstanceId() || 'default';
         const file = this.getInstanceSettingsFile(iid);
+        const now = Date.now();
+        const cached = this._settingsCache.get(iid);
+        // 设置文件只由面板自身写入（saveInstanceSettings / setInstanceRuntimeFlags 会主动失效缓存）；
+        // 对磁盘的 mtime 校验最多每 3 秒一次，避免每条控制台日志都执行同步 stat 系统调用。
+        if (cached && (now - (cached.checkedAt || 0) < 3000)) {
+            return { ...cached.settings };
+        }
         let stat = null;
         try {
             if (fs.existsSync(file)) stat = fs.statSync(file);
@@ -210,8 +240,8 @@ class ScrollEngine {
             stat = null;
         }
         const cacheKey = `${stat ? stat.mtimeMs : 0}:${stat ? stat.size : 0}`;
-        const cached = this._settingsCache.get(iid);
         if (cached && cached.key === cacheKey) {
+            cached.checkedAt = now;
             return { ...cached.settings };
         }
         let stored = {};
@@ -230,7 +260,7 @@ class ScrollEngine {
         merged.hideCommandOutput = !!merged.hideCommandOutput;
         merged.panelSilenced = !!merged.panelSilenced;
         merged.legacyHealed = !!merged.legacyHealed;
-        this._settingsCache.set(iid, { key: cacheKey, settings: { ...merged } });
+        this._settingsCache.set(iid, { key: cacheKey, settings: { ...merged }, checkedAt: now });
         return merged;
     }
 
@@ -396,7 +426,8 @@ class ScrollEngine {
             enabledScrolls: this.countEnabledScrolls(iid),
             silenced: holder ? !!holder.commandFeedbackSilenced : false,
             effectiveSilence: this.shouldSilenceCommandFeedback(iid),
-            mode: settings.commandFeedback
+            mode: settings.commandFeedback,
+            bridge: this.getBridgeStatus(iid)
         };
     }
 
@@ -418,8 +449,14 @@ class ScrollEngine {
                 storageDir,
                 scrollDataDir: path.join(scrollsDir, '.data'),
                 scrolls: new Map(),
+                // 不兼容（旧接口/未声明 apiVersion）的卷轴记录，仅用于面板展示，不会被加载运行
+                incompatible: new Map(),
                 services: new Map(),
                 commandCooldowns: new Map(),
+                // 语义事件总线（Bridge API v1 / 按实例）
+                semanticEvents: new Map(),
+                unavailableEvents: new Set(),
+                bridgeRuntime: null,
                 // 是否由面板下发过 gamerule sendCommandFeedback false（用于安全恢复）
                 commandFeedbackSilenced: false,
                 eventListeners: {
@@ -436,6 +473,336 @@ class ScrollEngine {
             try { fs.mkdirSync(path.join(scrollsDir, '.data'), { recursive: true }); } catch (_) {}
         }
         return this.instanceHolders.get(iid);
+    }
+
+    /**
+     * 获取（或创建）指定实例的兼容层运行时
+     */
+    getBridgeRuntime(instanceId) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const holder = this.getOrCreateHolder(iid);
+        if (!holder.bridgeRuntime) {
+            holder.bridgeRuntime = createRuntime({ engine: this, holder, instanceId: iid });
+        }
+        return holder.bridgeRuntime;
+    }
+
+    /**
+     * 实例就绪/启动后尝试连接原生桥（MSMP + RCON），失败自动降级不阻塞
+     */
+    async connectInstanceBridge(instanceId, options = {}) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const holder = this.getOrCreateHolder(iid);
+        const runtime = this.getBridgeRuntime(iid);
+        const instDir = this.resolveInstanceDir(iid);
+        const bridgeConfig = require('./bridge/config.js');
+        holder.bridgeErrors = holder.bridgeErrors || {};
+
+        // 0. 按需部署数据包采样器（位置 / 世界时间），仅针对声明了相关能力的兼容卷轴
+        try {
+            this.prepareSampler(iid, { reload: options.reloadSampler !== false });
+        } catch (err) {
+            holder.bridgeErrors = holder.bridgeErrors || {};
+            holder.bridgeErrors.sampler = err.message;
+        }
+
+        let state = bridgeConfig.readState(instDir);
+        // 若配置尚未注入（例如实例由旧流程启动），补一次注入（下次重启生效）
+        if (options.injectIfMissing) {
+            try {
+                if (!state.rcon) await bridgeConfig.ensureRconConfig(instDir);
+                if (!state.management) await bridgeConfig.ensureManagementConfig(instDir);
+                state = bridgeConfig.readState(instDir);
+            } catch (err) {
+                holder.bridgeErrors.config = err.message;
+            }
+        }
+
+        // 1. RCON
+        if (state.rcon && state.rcon.port && state.rcon.password) {
+            try {
+                const { createRconClient } = require('./bridge/adapters/rcon.js');
+                const client = createRconClient({ host: '127.0.0.1', port: state.rcon.port, password: state.rcon.password });
+                runtime.attachRconClient(client);
+                this._startRconConnectRetry(iid, runtime, client, options.rconRetries !== undefined ? Number(options.rconRetries) : 12);
+            } catch (err) {
+                holder.bridgeErrors.rcon = err.message;
+            }
+        }
+
+        // 2. MSMP（官方 Server Management Protocol）：仅 MC 1.21.9+ / 26.x 可用
+        let smpSupported = true;
+        try {
+            const { supportsMsmpVersion } = require('./bridge/adapters/smp.js');
+            smpSupported = supportsMsmpVersion(runtime.getMcVersion());
+        } catch (_) { smpSupported = true; }
+        if (state.management && state.management.port && smpSupported) {
+            this._startSmpConnect(iid, runtime, state.management.port, options.smpRetries !== undefined ? Number(options.smpRetries) : 20, holder);
+        }
+        return this.getBridgeStatus(iid);
+    }
+
+    _startRconConnectRetry(instanceId, runtime, client, attempts) {
+        const tryOnce = async (left) => {
+            const holder = this.getOrCreateHolder(instanceId);
+            if (holder.bridgeRuntime !== runtime) {
+                try { client.close(); } catch (_) {}
+                return;
+            }
+            try {
+                await client.connect();
+                if (this.getOrCreateHolder(instanceId).bridgeRuntime !== runtime) {
+                    try { client.close(); } catch (_) {}
+                    return;
+                }
+                holder.bridgeErrors = holder.bridgeErrors || {};
+                holder.bridgeErrors.rcon = null;
+                return;
+            } catch (err) {
+                if (this.getOrCreateHolder(instanceId).bridgeRuntime !== runtime) return;
+                if (left <= 0) {
+                    holder.bridgeErrors = holder.bridgeErrors || {};
+                    holder.bridgeErrors.rcon = err && err.message ? err.message : String(err);
+                    return;
+                }
+                const timer = setTimeout(() => tryOnce(left - 1), 1200);
+                if (timer.unref) timer.unref();
+            }
+        };
+        tryOnce(attempts);
+    }
+
+    _startSmpConnect(instanceId, runtime, port, attempts, holder) {
+        const bridgeConfig = require('./bridge/config.js');
+        const instDir = this.resolveInstanceDir(instanceId);
+        let smpVersionOk = true;
+        try {
+            const { supportsMsmpVersion } = require('./bridge/adapters/smp.js');
+            smpVersionOk = supportsMsmpVersion(runtime.getMcVersion());
+        } catch (_) {}
+        if (!smpVersionOk) {
+            holder.bridgeErrors = holder.bridgeErrors || {};
+            holder.bridgeErrors.smp = '当前 MC 版本不支持 Server Management Protocol（需要 1.21.9+）';
+            return;
+        }
+        const tryOnce = async (left) => {
+            if (this.getOrCreateHolder(instanceId).bridgeRuntime !== runtime) return;
+            let client = null;
+            try {
+                const secret = bridgeConfig.readManagementSecret(instDir);
+                if (!secret) {
+                    if (left <= 0) {
+                        holder.bridgeErrors = holder.bridgeErrors || {};
+                        holder.bridgeErrors.smp = '未读取到 management-server-secret（服务端可能不支持 MSMP 或尚未完成初始化）';
+                        return;
+                    }
+                    const timer = setTimeout(() => tryOnce(left - 1), 1000);
+                    if (timer.unref) timer.unref();
+                    return;
+                }
+                const { createSmpClient, createSmpAdapter } = require('./bridge/adapters/smp.js');
+                client = createSmpClient({ host: '127.0.0.1', port, secret, autoReconnect: true });
+                const adapter = createSmpAdapter({ client, instanceId, runtime });
+                await client.connect();
+                await client.discover();
+                // 连接期间实例可能已停止/桥已关闭：避免把旧连接挂到已销毁的运行时
+                if (this.getOrCreateHolder(instanceId).bridgeRuntime !== runtime) {
+                    try { client.close(); } catch (_) {}
+                    return;
+                }
+                adapter.computeCapabilities();
+                runtime.attachSmpAdapter(adapter);
+                try {
+                    const { createExtensionAdapter } = require('./bridge/adapters/extension.js');
+                    const ext = createExtensionAdapter({ client, instanceId, runtime });
+                    ext.computeCapabilities();
+                    runtime.attachExtensionAdapter(ext);
+                } catch (extErr) {
+                    console.warn(`[ScrollEngine:${instanceId}] 扩展适配器初始化失败（已忽略）:`, extErr && extErr.message ? extErr.message : extErr);
+                }
+                holder.bridgeErrors = holder.bridgeErrors || {};
+                holder.bridgeErrors.smp = null;
+                if (this.appendLog) {
+                    const extDesc = runtime.extensionAdapter
+                        ? `，扩展能力 ${runtime.extensionAdapter.capabilities.size}${runtime.extensionAdapter.supportsCommand ? ' + 命令通道' : ''}`
+                        : '';
+                    this.appendLog(instanceId, `[卷轴桥] 已连接 MSMP（协议 ${client.protocolVersion || '未知'}，方法 ${client.availableMethods.size}，通知 ${client.availableNotifications.size}${extDesc}）\n`);
+                }
+            } catch (err) {
+                if (client) { try { client.close(); } catch (_) {} }
+                if (left <= 0) {
+                    holder.bridgeErrors = holder.bridgeErrors || {};
+                    holder.bridgeErrors.smp = err && err.message ? err.message : String(err);
+                    console.warn(`[ScrollEngine:${instanceId}] MSMP 连接失败（将使用降级通道）:`, holder.bridgeErrors.smp);
+                    return;
+                }
+                const timer = setTimeout(() => tryOnce(left - 1), 1500);
+                if (timer.unref) timer.unref();
+            }
+        };
+        tryOnce(attempts);
+    }
+
+    closeInstanceBridge(instanceId) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const holder = this.instanceHolders.get(iid);
+        if (!holder) return;
+        try { if (holder.bridgeRuntime) holder.bridgeRuntime.close(); } catch (_) {}
+        holder.bridgeRuntime = null;
+        holder.bridgeErrors = {};
+    }
+
+    getBridgeStatus(instanceId) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const holder = this.getOrCreateHolder(iid);
+        const runtime = holder.bridgeRuntime;
+        if (!runtime) {
+            return {
+                native: false,
+                smp: { connected: false, protocolVersion: null, methods: [], notifications: [], capabilities: [], lastError: null },
+                rcon: { connected: false, port: null, lastError: null },
+                capabilities: [],
+                sampler: { deployed: false, dir: null, tickInterval: null },
+                extension: { connected: false, commandChannel: false, capabilities: [] },
+                unavailableEvents: []
+            };
+        }
+        const smp = runtime.smpAdapter;
+        const rcon = runtime.rconClient;
+        const capabilities = Array.from(runtime.getCapabilities());
+        const errors = holder.bridgeErrors || {};
+        return {
+            native: runtime.hasSmp(),
+            smp: {
+                connected: runtime.hasSmp(),
+                protocolVersion: smp && smp.client ? smp.client.protocolVersion : null,
+                methods: smp && smp.client ? Array.from(smp.client.availableMethods) : [],
+                notifications: smp && smp.client ? Array.from(smp.client.availableNotifications) : [],
+                capabilities: smp ? Array.from(smp.capabilities) : [],
+                lastError: (smp && smp.client && smp.client.lastError) || errors.smp || null
+            },
+            rcon: {
+                connected: !!(rcon && rcon.connected),
+                port: rcon ? rcon.port : null,
+                lastError: (rcon && rcon.connected) ? null : (runtime.lastRconError || (rcon && rcon.lastError) || errors.rcon || null)
+            },
+            capabilities,
+            sampler: {
+                deployed: !!(runtime.sampler && runtime.sampler.deployed),
+                dir: runtime.sampler ? runtime.sampler.dir : null,
+                tickInterval: runtime.sampler ? runtime.sampler.tickInterval : null
+            },
+            extension: {
+                connected: !!(smp && smp.client && smp.client.connected && runtime.extensionAdapter),
+                commandChannel: !!(runtime.extensionAdapter && runtime.extensionAdapter.supportsCommand),
+                capabilities: runtime.extensionAdapter ? Array.from(runtime.extensionAdapter.capabilities) : []
+            },
+            unavailableEvents: runtime.getUnavailableEvents ? runtime.getUnavailableEvents() : []
+        };
+    }
+
+    _enabledCompatibleManifests(instanceId) {
+        const holder = this.instanceHolders.get(instanceId);
+        if (!holder) return [];
+        const out = [];
+        for (const record of holder.scrolls.values()) {
+            if (!record || record.destroyed) continue;
+            if (record.manifest && record.manifest.enabled === false) continue;
+            out.push(record.manifest);
+        }
+        return out;
+    }
+
+    _instanceNeedsSampler(instanceId) {
+        try {
+            const sampler = require('./bridge/adapters/sampler.js');
+            return sampler.manifestsNeedSampler(this._enabledCompatibleManifests(instanceId));
+        } catch (_) { return false; }
+    }
+
+    /**
+     * 按需部署/接入数据包采样器（位置 / 世界时间）
+     */
+    prepareSampler(instanceId, options = {}) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const holder = this.getOrCreateHolder(iid);
+        const runtime = this.getBridgeRuntime(iid);
+        const samplerMod = require('./bridge/adapters/sampler.js');
+        const neededCaps = samplerMod.getNeededSamplerCapabilities(this._enabledCompatibleManifests(iid));
+        const needed = neededCaps.size > 0;
+        if (!needed) {
+            if (options.removeIfUnused) this.removeSampler(iid, { reload: !!options.reload });
+            return { deployed: false, needed: false };
+        }
+        const instDir = this.resolveInstanceDir(iid);
+        const mcVersion = runtime.getMcVersion();
+        if (!samplerMod.isSamplerVersionSupported(mcVersion)) {
+            return { deployed: false, needed: true, skipped: 'unsupported_version' };
+        }
+        const tickInterval = Math.max(20, Math.min(200, Number(options.tickInterval) || 20));
+        const capturePlayers = Array.from(neededCaps).some(cap => samplerMod.PLAYER_SAMPLER_CAPABILITIES.includes(cap));
+        const existing = runtime.sampler;
+        if (existing && existing.deployed && existing.dir && existing.tickInterval === tickInterval
+            && existing.capturePlayers === capturePlayers && require('fs').existsSync(existing.dir)) {
+            return { deployed: true, needed: true, dir: existing.dir, tickInterval, capturePlayers, reused: true };
+        }
+        const levelName = samplerMod.getLevelNameFromProperties(instDir);
+        const prevCapturePlayers = existing ? existing.capturePlayers : null;
+        const prevTickInterval = existing ? existing.tickInterval : null;
+        const result = samplerMod.deploySamplerDatapack({ instDir, levelName, mcVersion, tickInterval, capturePlayers });
+        if (!result.deployed) {
+            return { deployed: false, needed: true, skipped: result.skipped || 'deploy_failed', dir: result.dir };
+        }
+        const wasAttached = !!(runtime.sampler && runtime.sampler.deployed);
+        const changed = !wasAttached || prevCapturePlayers !== result.capturePlayers || prevTickInterval !== result.tickInterval;
+        const adapter = samplerMod.createSamplerAdapter({
+            runtime,
+            instanceId: iid,
+            deployed: true,
+            dir: result.dir,
+            tickInterval: result.tickInterval,
+            capturePlayers: result.capturePlayers
+        });
+        runtime.attachSampler(adapter);
+        if (options.reload && changed) {
+            try {
+                const state = runtime.getState();
+                const running = !!(state && state.process && !state.process.killed && state.status === 'running');
+                if (running) {
+                    if (runtime.rconClient && runtime.rconClient.connected) {
+                        runtime.rconClient.execute('reload').catch(() => {});
+                    } else {
+                        this.sendCommand(iid, 'reload');
+                    }
+                    if (this.appendLog) this.appendLog(iid, `[卷轴桥] 已部署数据包采样器 ${samplerMod.DATAPACK_NAME}（每 ${result.tickInterval} tick 采样）\n`);
+                }
+            } catch (_) {}
+        }
+        return { deployed: true, needed: true, dir: result.dir, tickInterval: result.tickInterval };
+    }
+
+    removeSampler(instanceId, options = {}) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const samplerMod = require('./bridge/adapters/sampler.js');
+        const instDir = this.resolveInstanceDir(iid);
+        const existed = require('fs').existsSync(samplerMod.getDatapackDir(instDir, samplerMod.getLevelNameFromProperties(instDir)));
+        samplerMod.removeSamplerDatapack({ instDir });
+        const holder = this.instanceHolders.get(iid);
+        if (holder && holder.bridgeRuntime) {
+            holder.bridgeRuntime.attachSampler(null);
+        }
+        if (existed && options.reload) {
+            try {
+                const holderNow = this.instanceHolders.get(iid);
+                const runtime = holderNow && holderNow.bridgeRuntime;
+                if (runtime && runtime.rconClient && runtime.rconClient.connected) {
+                    runtime.rconClient.execute('reload').catch(() => {});
+                } else {
+                    this.sendCommand(iid, 'reload');
+                }
+            } catch (_) {}
+        }
+        return { removed: existed };
     }
 
     /**
@@ -602,6 +969,45 @@ class ScrollEngine {
 
         const manifest = this.readManifest(instanceId, scrollId);
         if (!manifest) return null;
+
+        // 强制经由兼容层：未声明 apiVersion 或使用旧式直通接口的卷轴一律不加载（仅记录不兼容状态供面板展示）
+        const manifestCheck = validateManifest(manifest);
+        const compatIssues = manifestCheck.errors.slice();
+        if (manifestCheck.ok) {
+            const scrollDirPath = path.join(holder.scrollsDir, scrollId);
+            try {
+                const dirIssues = scanScrollDirectory(scrollDirPath);
+                const seen = new Set(compatIssues.map(it => `${it.code}|${it.message}`));
+                for (const it of dirIssues) {
+                    const key = `${it.code}|${it.message}`;
+                    if (!seen.has(key)) { seen.add(key); compatIssues.push(it); }
+                }
+            } catch (_) {}
+        }
+        if (compatIssues.length) {
+            const record = {
+                id: scrollId,
+                instanceId,
+                manifest,
+                active: false,
+                enabled: false,
+                incompatible: true,
+                compatibility: { ok: false, errors: compatIssues },
+                error: '不兼容：' + describeErrors(compatIssues),
+                timers: new Set(),
+                listeners: [],
+                commands: [],
+                loadedAt: null
+            };
+            holder.incompatible = holder.incompatible || new Map();
+            holder.incompatible.set(scrollId, record);
+            if (manifest.enabled !== false) {
+                console.warn(`[ScrollEngine:${instanceId}] 卷轴 [${scrollId}] 不兼容，已跳过加载: ${describeErrors(compatIssues)}`);
+            }
+            return record;
+        }
+        if (holder.incompatible) holder.incompatible.delete(scrollId);
+
         this.applyConfigDefaults(manifest);
 
         const scrollDir = path.join(holder.scrollsDir, scrollId);
@@ -647,11 +1053,26 @@ class ScrollEngine {
                     record.loadedAt = Date.now();
                     const displayName = typeof manifest.name === 'object' ? (manifest.name.zh || manifest.name.en || scrollId) : (manifest.name || scrollId);
                     console.log(`[ScrollEngine:${instanceId}] 卷轴 [${displayName}] 已成功激活`);
+                    try {
+                        if (this._instanceNeedsSampler(instanceId)) {
+                            const st = this.getBridgeRuntime(instanceId).getState();
+                            const running = !!(st && st.process && !st.process.killed && st.status === 'running');
+                            this.prepareSampler(instanceId, { reload: running });
+                        }
+                    } catch (_) {}
                 }
             } catch (err) {
                 record.active = false;
                 record.error = err.message;
-                // 启动失败时清理已注册的定时器与监听，避免残留
+                record.destroyed = true;
+                // 启动失败时清理已注册的定时器、挂起的 sleep 与监听，避免残留
+                if (record.pendingSleeps) {
+                    for (const [timer, reject] of record.pendingSleeps) {
+                        clearTimeout(timer);
+                        try { reject(createScrollCancelError()); } catch (_) {}
+                    }
+                    record.pendingSleeps.clear();
+                }
                 if (record.timers) {
                     for (const timer of record.timers) {
                         clearInterval(timer);
@@ -681,6 +1102,7 @@ class ScrollEngine {
         scrollId = safeId;
         const holder = this.instanceHolders.get(instanceId);
         if (!holder) return;
+        if (holder.incompatible && holder.incompatible.has(scrollId)) holder.incompatible.delete(scrollId);
 
         const record = holder.scrolls.get(scrollId);
         if (!record) return;
@@ -701,7 +1123,17 @@ class ScrollEngine {
             }
         }
 
-        // 1. 清理该卷轴在当前实例下注册的所有定时器
+        // 1. 标记已销毁并中止挂起的 sleep()，避免卷轴内部 async 流程在卸载后继续跑（且后续定时器不再被追踪）
+        record.destroyed = true;
+        if (record.pendingSleeps) {
+            for (const [timer, reject] of record.pendingSleeps) {
+                clearTimeout(timer);
+                try { reject(createScrollCancelError()); } catch (_) {}
+            }
+            record.pendingSleeps.clear();
+        }
+
+        // 2. 清理该卷轴在当前实例下注册的所有定时器
         if (record.timers) {
             for (const timer of record.timers) {
                 clearInterval(timer);
@@ -710,7 +1142,12 @@ class ScrollEngine {
             record.timers.clear();
         }
 
-        // 2. 解除该卷轴在当前实例下的所有事件监听
+        // 2.5 将尚未落盘的异步存储写入立即刷盘，避免卸载后丢失最后一次数据
+        try {
+            if (typeof holder._flushAtomicWrites === 'function') holder._flushAtomicWrites();
+        } catch (_) {}
+
+        // 2. 解除该卷轴在当前实例下的所有事件监听（旧总线 + 语义事件总线）
         if (record.listeners) {
             for (const { event, handler } of record.listeners) {
                 if (holder.eventListeners[event]) {
@@ -719,6 +1156,11 @@ class ScrollEngine {
             }
             record.listeners = [];
         }
+        try {
+            if (holder.bridgeRuntime && typeof holder.bridgeRuntime.removeOwnerListeners === 'function') {
+                holder.bridgeRuntime.removeOwnerListeners(scrollId);
+            }
+        } catch (_) {}
 
         // 3. 清理该卷轴注册的跨卷轴服务
         if (holder.services) {
@@ -729,6 +1171,14 @@ class ScrollEngine {
 
         record.active = false;
         holder.scrolls.delete(scrollId);
+
+        // 若不再有卷轴需要采样器，则清理数据包并摘除采样能力
+        try {
+            if (this._instanceNeedsSampler(instanceId) === false) {
+                const runtime = holder.bridgeRuntime;
+                if (runtime && runtime.sampler) this.removeSampler(instanceId, { reload: true });
+            }
+        } catch (_) {}
     }
 
     /**
@@ -741,6 +1191,11 @@ class ScrollEngine {
         for (const scrollId of Array.from(holder.scrolls.keys())) {
             this.unloadScroll(instanceId, scrollId);
         }
+        try {
+            const samplerMod = require('./bridge/adapters/sampler.js');
+            samplerMod.removeSamplerDatapack({ instDir: this.resolveInstanceDir(instanceId) });
+        } catch (_) {}
+        try { if (holder.bridgeRuntime) holder.bridgeRuntime.close(); } catch (_) {}
         this.instanceHolders.delete(instanceId);
         console.log(`[ScrollEngine] 实例 [${instanceId}] 的卷轴环境已全部卸载`);
     }
@@ -752,8 +1207,18 @@ class ScrollEngine {
         const self = this;
         const holder = this.getOrCreateHolder(instanceId);
 
-        const recordTimers = () => holder.scrolls.get(scrollId)?.timers;
-        const recordListeners = () => holder.scrolls.get(scrollId)?.listeners;
+        const recordTimers = () => {
+            const rec = holder.scrolls.get(scrollId);
+            return rec && !rec.destroyed ? rec.timers : null;
+        };
+        const recordListeners = () => {
+            const rec = holder.scrolls.get(scrollId);
+            return rec && !rec.destroyed ? rec.listeners : null;
+        };
+        const isAlive = () => {
+            const rec = holder.scrolls.get(scrollId);
+            return !!(rec && !rec.destroyed);
+        };
 
         // 每个卷轴独立数据文件夹: instances/<instanceId>/scrolls/.data/<scrollId>/
         const scrollDataDir = path.join(holder.scrollDataDir, scrollId);
@@ -783,13 +1248,59 @@ class ScrollEngine {
         };
 
         const saveStorage = () => {
+            queueAtomicWrite(storageFile, () => storageCache || {});
+        };
+
+        // 异步防抖原子写：避免 storage / sharedStorage / playerData 的高频 set 用 writeFileSync 阻塞面板事件循环。
+        // 写请求在同一实例内共享队列，串行化（写临时文件 -> rename）且合并短时间内的多次变更。
+        const pendingWrites = (holder._writeQueues = holder._writeQueues || new Map());
+        const flushAtomicWrite = (file) => {
+            const st = pendingWrites.get(file);
+            if (!st || st.writing || !st.dirty) return;
+            st.dirty = false;
+            st.writing = true;
+            let payload;
             try {
-                fs.mkdirSync(scrollDataDir, { recursive: true });
-                const tmpFile = `${storageFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-                fs.writeFileSync(tmpFile, JSON.stringify(storageCache || {}, null, 2), 'utf8');
-                fs.renameSync(tmpFile, storageFile);
-            } catch (e) {
-                try { /* best effort cleanup handled below */ } catch (_) {}
+                payload = JSON.stringify(st.getValue(), null, 2);
+            } catch (_) {
+                st.writing = false;
+                return;
+            }
+            try { fs.mkdirSync(path.dirname(file), { recursive: true }); } catch (_) {}
+            const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+            fs.writeFile(tmp, payload, 'utf8', (err) => {
+                if (err) {
+                    st.writing = false;
+                    if (st.dirty) st.timer = setTimeout(flushAtomicWrite, 120, file);
+                    return;
+                }
+                fs.rename(tmp, file, (renameErr) => {
+                    st.writing = false;
+                    if (renameErr) { try { fs.unlink(tmp, () => {}); } catch (_) {} }
+                    if (st.dirty) st.timer = setTimeout(flushAtomicWrite, 60, file);
+                });
+            });
+        };
+        const queueAtomicWrite = (file, getValue) => {
+            let st = pendingWrites.get(file);
+            if (!st) {
+                st = { timer: null, writing: false, dirty: false, getValue };
+                pendingWrites.set(file, st);
+            }
+            st.getValue = getValue;
+            st.dirty = true;
+            if (st.writing || st.timer) return;
+            st.timer = setTimeout(() => {
+                const s = pendingWrites.get(file);
+                if (s) s.timer = null;
+                flushAtomicWrite(file);
+            }, 60);
+        };
+        holder._flushAtomicWrites = () => {
+            for (const file of Array.from(pendingWrites.keys())) {
+                const st = pendingWrites.get(file);
+                if (st && st.timer) { clearTimeout(st.timer); st.timer = null; }
+                flushAtomicWrite(file);
             }
         };
 
@@ -803,6 +1314,11 @@ class ScrollEngine {
         };
 
         const logHandlerError = (event, err) => {
+            if (err && err.__scrollCancelled) return; // 卷轴卸载触发的正常取消，不记为错误
+            try {
+                const rt = self.getBridgeRuntime(instanceId);
+                if (rt && typeof rt._recordDebugError === 'function') rt._recordDebugError(scrollId, event, err);
+            } catch (_) {}
             const message = err && err.stack ? err.stack : (err && err.message ? err.message : String(err));
             console.error(`[Scroll:${instanceId}:${scrollId}] 事件 ${event} 处理器异常:`, err);
             const rec = holder.scrolls.get(scrollId);
@@ -824,6 +1340,7 @@ class ScrollEngine {
         };
 
         const addListener = (event, handler) => {
+            if (!isAlive()) return () => {};
             if (!holder.eventListeners[event]) holder.eventListeners[event] = new Set();
             const wrapped = (payload) => {
                 try {
@@ -938,7 +1455,7 @@ class ScrollEngine {
             } catch (_) { holder._profilesCache = {}; }
             return holder._profilesCache;
         };
-        const saveProfilesCache = () => atomicWriteJson(profilesFile, loadProfilesCache());
+        const saveProfilesCache = () => queueAtomicWrite(profilesFile, () => loadProfilesCache());
         const cloneProfile = (p) => {
             try { return JSON.parse(JSON.stringify(p)); } catch (_) { return { ...p }; }
         };
@@ -966,7 +1483,7 @@ class ScrollEngine {
             } catch (_) { holder._sharedStorageCache = {}; }
             return holder._sharedStorageCache;
         };
-        const saveSharedCache = () => atomicWriteJson(sharedStorageFile, loadSharedCache());
+        const saveSharedCache = () => queueAtomicWrite(sharedStorageFile, () => loadSharedCache());
 
         // Cron 解析（5 段: 分 时 日 月 周；支持 * , - /）
         const matchCronField = (field, value, min, max) => {
@@ -1084,13 +1601,17 @@ class ScrollEngine {
                 }
             },
 
-            sleep: (ms) => new Promise(resolve => {
-                const timers = recordTimers();
+            sleep: (ms) => new Promise((resolve, reject) => {
+                const rec = holder.scrolls.get(scrollId);
+                if (!rec || rec.destroyed) return reject(createScrollCancelError());
                 const timer = setTimeout(() => {
-                    if (timers) timers.delete(timer);
+                    if (rec.timers) rec.timers.delete(timer);
+                    if (rec.pendingSleeps) rec.pendingSleeps.delete(timer);
                     resolve();
                 }, Math.max(0, Number(ms) || 0));
-                if (timers) timers.add(timer);
+                if (rec.timers) rec.timers.add(timer);
+                if (!rec.pendingSleeps) rec.pendingSleeps = new Map();
+                rec.pendingSleeps.set(timer, reject);
             }),
 
             // 事件订阅（绑定在本实例总线上）
@@ -1106,15 +1627,23 @@ class ScrollEngine {
             // 定时任务调度（精准作用于当前实例）
             schedule: (intervalMs, taskFn) => {
                 if (typeof taskFn !== 'function') throw new Error('scroll.schedule 需要一个任务函数');
+                if (!isAlive()) return () => {};
                 const ms = Math.max(10, Number(intervalMs) || 1000);
+                let inFlight = false;
                 const timer = setInterval(() => {
+                    if (!isAlive()) { clearInterval(timer); return; }
+                    // 上一轮异步任务尚未结束时跳过本轮，避免慢任务重叠造成指令风暴
+                    if (inFlight) return;
+                    let ret;
                     try {
-                        const ret = taskFn(instanceId);
-                        if (ret && typeof ret.catch === 'function') {
-                            ret.catch(err => logHandlerError('schedule', err));
-                        }
+                        ret = taskFn(instanceId);
                     } catch (err) {
                         logHandlerError('schedule', err);
+                        return;
+                    }
+                    if (ret && typeof ret.then === 'function') {
+                        inFlight = true;
+                        ret.then(() => { inFlight = false; }, (err) => { inFlight = false; logHandlerError('schedule', err); });
                     }
                 }, ms);
                 const timers = recordTimers();
@@ -1128,14 +1657,16 @@ class ScrollEngine {
             // 一次性延迟任务（与 schedule 一样绑定卷轴生命周期，支持取消）
             scheduleOnce: (delayMs, taskFn) => {
                 if (typeof taskFn !== 'function') throw new Error('scroll.scheduleOnce 需要一个任务函数');
+                if (!isAlive()) return () => {};
                 const ms = Math.max(0, Number(delayMs) || 0);
                 const timers = recordTimers();
                 const timer = setTimeout(() => {
                     if (timers) timers.delete(timer);
+                    if (!isAlive()) return;
                     try {
                         const ret = taskFn(instanceId);
-                        if (ret && typeof ret.catch === 'function') {
-                            ret.catch(err => logHandlerError('scheduleOnce', err));
+                        if (ret && typeof ret.then === 'function') {
+                            ret.then(() => {}, err => logHandlerError('scheduleOnce', err));
                         }
                     } catch (err) {
                         logHandlerError('scheduleOnce', err);
@@ -1150,6 +1681,7 @@ class ScrollEngine {
 
             // 命令发送：默认直接下发给当前所属实例
             sendCommand: (command, targetInstanceId) => {
+                if (!isAlive()) return false;
                 const iid = targetInstanceId || instanceId;
                 return self.sendCommand(iid, command);
             },
@@ -1171,12 +1703,14 @@ class ScrollEngine {
 
             // 静默控制台指令回显，避免卷轴与后台任务向游戏客户端聊天栏广播 [Server: ...]
             silenceCommandFeedback: (targetInstanceId) => {
+                if (!isAlive()) return false;
                 const iid = targetInstanceId || instanceId;
                 return self.sendCommand(iid, 'gamerule sendCommandFeedback false');
             },
 
             // 便捷全屏大标题
             sendTitle: async (player, options = {}, targetInstanceId) => {
+                if (!isAlive()) return;
                 const iid = targetInstanceId || instanceId;
                 const title = options.title || '';
                 const subtitle = options.subtitle || '';
@@ -1196,6 +1730,7 @@ class ScrollEngine {
 
             // 便捷 ActionBar
             sendActionBar: async (player, message, targetInstanceId) => {
+                if (!isAlive()) return;
                 const iid = targetInstanceId || instanceId;
                 const json = JSON.stringify({ text: message });
                 self.sendCommand(iid, `title ${player} actionbar ${json}`);
@@ -1203,6 +1738,7 @@ class ScrollEngine {
 
             // 便捷聊天全服广播
             broadcast: async (message, targetInstanceId) => {
+                if (!isAlive()) return;
                 const iid = targetInstanceId || instanceId;
                 const json = JSON.stringify({ text: message });
                 self.sendCommand(iid, `tellraw @a ${json}`);
@@ -1210,6 +1746,7 @@ class ScrollEngine {
 
             // 便捷私聊信息
             sendMessage: async (player, message, targetInstanceId) => {
+                if (!isAlive()) return;
                 const iid = targetInstanceId || instanceId;
                 const json = JSON.stringify({ text: message });
                 self.sendCommand(iid, `tellraw ${player} ${json}`);
@@ -1217,6 +1754,7 @@ class ScrollEngine {
 
             // 便捷音效播放
             playSound: async (player, sound = 'entity.experience_orb.pickup', targetInstanceId) => {
+                if (!isAlive()) return;
                 const iid = targetInstanceId || instanceId;
                 const target = player || '@a';
                 self.sendCommand(iid, `playsound ${sound} master ${target}`);
@@ -1398,16 +1936,23 @@ class ScrollEngine {
             scheduleCron: (expr, taskFn) => {
                 if (typeof taskFn !== 'function') throw new Error('scroll.scheduleCron 需要一个任务函数');
                 if (String(expr || '').trim().split(/\s+/).length !== 5) throw new Error('无效的 Cron 表达式，需要 5 段');
+                if (!isAlive()) return () => {};
                 let lastKey = '';
+                let inFlight = false;
                 const timer = setInterval(() => {
+                    if (!isAlive()) { clearInterval(timer); return; }
                     const now = new Date();
                     const key = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}-${now.getHours()}-${now.getMinutes()}`;
                     if (key === lastKey) return;
                     if (!cronMatches(expr, now)) return;
                     lastKey = key;
+                    if (inFlight) return;
                     try {
                         const ret = taskFn({ instanceId, date: now });
-                        if (ret && typeof ret.catch === 'function') ret.catch(err => logHandlerError('scheduleCron', err));
+                        if (ret && typeof ret.then === 'function') {
+                            inFlight = true;
+                            ret.then(() => { inFlight = false; }, err => { inFlight = false; logHandlerError('scheduleCron', err); });
+                        }
                     } catch (err) { logHandlerError('scheduleCron', err); }
                 }, 15000);
                 const timers = recordTimers();
@@ -1432,11 +1977,13 @@ class ScrollEngine {
 
             // 富文本与分页内置工具
             sendRichMessage: async (player, component, targetInstanceId) => {
+                if (!isAlive()) return false;
                 const iid = targetInstanceId || instanceId;
                 const target = player || '@a';
                 return self.sendCommand(iid, `tellraw ${target} ${JSON.stringify(component)}`);
             },
             sendButton: async (player, label, runCommand, hoverText = '', targetInstanceId) => {
+                if (!isAlive()) return false;
                 const iid = targetInstanceId || instanceId;
                 const component = {
                     text: String(label || ''),
@@ -1460,33 +2007,63 @@ class ScrollEngine {
             }
         };
 
+        // 安装 Bridge API v1 语义层（移除旧式直通 API，接入能力/事件/适配器路由）
+        applySemanticApi(ctx, {
+            runtime: self.getBridgeRuntime(instanceId),
+            holder,
+            instanceId,
+            scrollId,
+            manifest
+        });
+
         // 能力声明门禁包装（仅当 manifest.permissions 明确声明时生效）
-        const wrapCap = (target, key, cap) => {
-            const orig = target && target[key];
-            if (typeof orig !== 'function') return;
+        const wrapPath = (rawPath, cap) => {
+            const parts = String(rawPath).split('.');
+            let target = ctx;
+            for (let i = 0; i < parts.length - 1; i++) {
+                target = target && target[parts[i]];
+            }
+            const key = parts[parts.length - 1];
+            if (!target || typeof target[key] !== 'function') return;
+            const orig = target[key];
             const isAsync = orig.constructor && orig.constructor.name === 'AsyncFunction';
             target[key] = (...args) => {
-                const checked = guardCapability(cap, key, undefined);
+                const checked = guardCapability(cap, rawPath, undefined);
                 if (!checked.ok) return isAsync ? Promise.resolve(undefined) : undefined;
                 return orig.apply(target, args);
             };
         };
         const capMap = {
-            command: ['sendCommand', 'broadcast', 'sendMessage', 'sendActionBar', 'sendTitle', 'playSound', 'silenceCommandFeedback', 'registerCommand', 'registerCommands', 'sendRichMessage', 'sendButton', 'sendPagedMessages'],
+            command: [
+                'messages.send', 'messages.actionbar', 'messages.title', 'messages.sound', 'messages.broadcast', 'messages.dialog',
+                'commands.register',
+                'players.give', 'players.teleport', 'players.kick', 'players.effect', 'players.setGameMode', 'players.clearInventory', 'players.countItem', 'players.removeItem',
+                'players.addExperience', 'players.clearEffects', 'players.setSpawn',
+                'world.time.set', 'world.time.add', 'world.time.setDay', 'world.time.setNight', 'world.time.isDay',
+                'world.weather.set', 'world.gamerules', 'world.setGamerule', 'world.clearItems',
+                'world.scoreboard.addObjective', 'world.scoreboard.removeObjective',
+                'world.scoreboard.setScore', 'world.scoreboard.getScore', 'world.scoreboard.resetScore', 'world.scoreboard.enableTrigger',
+                'world.teams.create', 'world.teams.remove', 'world.teams.setPrefix', 'world.teams.setSuffix',
+                'world.teams.setColor', 'world.teams.join', 'world.teams.leave',
+                'server.save', 'server.stop', 'server.broadcast', 'server.getSetting',
+                'server.allowlist.list', 'server.allowlist.add', 'server.allowlist.remove', 'server.allowlist.clear', 'server.allowlist.enable', 'server.allowlist.disable',
+                'server.operators.list', 'server.operators.add', 'server.operators.remove', 'server.operators.clear',
+                'server.bans.list', 'server.bans.add', 'server.bans.remove', 'server.bans.clear',
+                'server.ipBans.list', 'server.ipBans.add', 'server.ipBans.remove', 'server.ipBans.clear'
+            ],
             storage: ['getDataDir', 'dataPath'],
             schedule: ['schedule', 'scheduleOnce', 'scheduleCron'],
-            events: ['onPlayerJoin', 'onPlayerQuit', 'onChat', 'onDeath', 'onAdvancement', 'onLog', 'onServerStart', 'onServerStop', 'onEvent', 'emitEvent'],
-            players: ['getOnlinePlayers'],
+            events: ['events.on', 'events.once'],
+            players: ['players.list', 'players.get', 'players.stats', 'players.has', 'players.onlineCount'],
             service: ['registerService', 'getService', 'hasService', 'listServices']
         };
-        for (const [cap, keys] of Object.entries(capMap)) {
-            for (const key of keys) wrapCap(ctx, key, cap);
+        for (const [cap, paths] of Object.entries(capMap)) {
+            for (const p of paths) wrapPath(p, cap);
         }
         for (const ns of ['storage', 'sharedStorage', 'playerData']) {
-            const cap = ns === 'playerData' || ns === 'sharedStorage' ? 'storage' : 'storage';
-            for (const key of Object.keys(ctx[ns] || {})) wrapCap(ctx[ns], key, cap);
+            for (const key of Object.keys(ctx[ns] || {})) wrapPath(`${ns}.${key}`, 'storage');
         }
-        for (const key of Object.keys(ctx.http || {})) wrapCap(ctx.http, key, 'http');
+        for (const key of Object.keys(ctx.http || {})) wrapPath(`http.${key}`, 'http');
         return ctx;
     }
 
@@ -1497,11 +2074,21 @@ class ScrollEngine {
         if (!command) return false;
         const iid = instanceId || this.getActiveInstanceId();
         const state = this.instancesState ? (this.instancesState.get ? this.instancesState.get(iid) : this.instancesState[iid]) : null;
-        if (!state || !state.process) return false;
+        const stdin = state && state.process && state.process.stdin;
+        // 进程存在不代表 stdin 仍可写（重启/崩溃过程中 destroyed 或 writable=false）
+        if (!state || !state.process || !stdin || stdin.destroyed || stdin.writable === false) return false;
         try {
+            if (!this._consumeCommandToken(iid)) return false;
             const mcVersion = this.getMcVersion(iid, state);
             const adapted = adaptCommand(command, mcVersion);
-            state.process.stdin.write(adapted + '\n');
+            // 绑定一次性 error 监听，防止向已关闭的管道写入触发未捕获异常导致面板进程退出
+            if (!stdin.__scrollErrorBound) {
+                stdin.__scrollErrorBound = true;
+                stdin.on('error', (err) => {
+                    console.warn(`[ScrollEngine:${iid}] 指令管道异常（已忽略）:`, err && err.message ? err.message : err);
+                });
+            }
+            stdin.write(adapted + '\n');
             this.recordRecentScrollCommand(iid, adapted);
             const settings = this.getInstanceSettings(iid);
             if (this.appendLog && !settings.hideCommandOutput) {
@@ -1511,6 +2098,34 @@ class ScrollEngine {
         } catch (e) {
             return false;
         }
+    }
+
+    /**
+     * 实例级卷轴指令限流（令牌桶）：容量 120，平均 40 条/秒。
+     * 正常脚本启动突发与日常轮询远低于该阈值；超限时丢弃指令并节流告警，保护服务端主线程与日志管线。
+     */
+    _consumeCommandToken(instanceId) {
+        const now = Date.now();
+        const capacity = 120;
+        const refillPerSecond = 40;
+        let bucket = this._cmdRate.get(instanceId);
+        if (!bucket) {
+            bucket = { tokens: capacity, last: now };
+            this._cmdRate.set(instanceId, bucket);
+        }
+        const elapsedSec = Math.max(0, now - bucket.last) / 1000;
+        bucket.last = now;
+        bucket.tokens = Math.min(capacity, bucket.tokens + elapsedSec * refillPerSecond);
+        if (bucket.tokens < 1) {
+            const lastWarn = this._cmdRateWarnAt.get(instanceId) || 0;
+            if (now - lastWarn > 10000) {
+                this._cmdRateWarnAt.set(instanceId, now);
+                console.warn(`[ScrollEngine:${instanceId}] 卷轴指令速率超限（> ${refillPerSecond}/s），已跳过部分指令`);
+            }
+            return false;
+        }
+        bucket.tokens -= 1;
+        return true;
     }
 
     /**
@@ -1561,11 +2176,13 @@ class ScrollEngine {
         if (!settings.hideCommandOutput) return msg;
 
         const raw = String(msg);
+        const recentCommands = this.getRecentScrollCommands(iid);
+        // 快路径：既不在指令回显窗口内、也不含卷轴回显标记时直接放行，避免逐行切分与正则匹配
+        if (!recentCommands.length && !raw.includes('[卷轴]')) return msg;
         const eol = raw.includes('\r\n') ? '\r\n' : '\n';
         const hadTrailingNewline = /\r?\n$/.test(raw);
         const lines = raw.split(/\r?\n/);
         if (hadTrailingNewline) lines.pop();
-        const recentCommands = this.getRecentScrollCommands(iid);
         const kept = [];
         for (const line of lines) {
             const cleanLine = line
@@ -1585,22 +2202,29 @@ class ScrollEngine {
     /**
      * 捕获并分发控制台日志事件（按 instanceId 隔离）
      */
-    handleConsoleLog(instanceId, logLine) {
+    handleConsoleLog(instanceId, logLine, alreadyNormalized = false) {
         if (!logLine) return;
         const holder = this.instanceHolders.get(instanceId);
         if (!holder) return;
 
+        const runtime = this.getBridgeRuntime(instanceId);
+        const hasChatEvent = runtime.hasListeners('player.chat');
+        const hasDeathEvent = runtime.hasListeners('player.death');
+        const hasAdvancementEvent = runtime.hasListeners('player.advancement');
+        const hasSavedEvent = runtime.hasListeners('server.saved');
+        const hasSavingEvent = runtime.hasListeners('server.saving');
+        const hasExplosionEvent = runtime.hasListeners('world.explosion');
+        let hasChatCommands = false;
+        for (const rec of holder.scrolls.values()) {
+            if (rec && !rec.destroyed && Array.isArray(rec.commands) && rec.commands.length > 0) { hasChatCommands = true; break; }
+        }
+        // 无任何语义事件监听/聊天命令时直接跳过整条日志解析链
+        if (!hasChatEvent && !hasDeathEvent && !hasAdvancementEvent && !hasSavedEvent && !hasSavingEvent && !hasExplosionEvent && !hasChatCommands) return;
+
         // 统一日志格式：去除 26.x 的 System chat 通道、ANSI 颜色并归一化 time/gamerule 输出
-        const normalizedLog = normalizeMinecraftLogLine(logLine);
+        const normalizedLog = alreadyNormalized ? logLine : normalizeMinecraftLogLine(logLine);
         const lines = normalizedLog.split(/\r?\n/).map(l => l.trimEnd()).filter(Boolean);
 
-        // 1. 触发该实例的通用 onLog（按行分发：一个 stdout 数据块可能包含多行输出，
-        // 例如 26.x 会把 Pos 与 Dimension 两条 data get 回包合并在同一数据块中）
-        for (const line of lines) {
-            for (const handler of holder.eventListeners.log) {
-                try { handler({ instanceId, line, raw: line }); } catch (e) {}
-            }
-        }
         const extractBody = (line) => {
             // 去掉形如 "[13:00:00] [Server thread/INFO]: " 的日志前缀，保留消息正文
             let body = line.replace(/^.*?\]:\s*/, '');
@@ -1608,64 +2232,112 @@ class ScrollEngine {
             return body;
         };
 
-        // 2. 匹配玩家聊天消息: <Player> message 或 [Chat] <Player> message
-        // 3. 匹配死亡消息（包含原版英文字符串、新版格式及主流核心汉化日志）
         for (const line of lines) {
             const body = extractBody(line);
 
-            // 兼容队伍/称号前缀：<[猎手] Henvei> message、<[称号] [前缀] Player> message
-            const chatMatch = line.match(/(?:<|\[Chat\]\s*<)([^<>]+)>\s*(.*)/);
-            if (chatMatch) {
-                const inner = chatMatch[1].trim();
-                const nameMatch = inner.match(/([a-zA-Z0-9_.-]{1,16})\s*$/);
-                if (!nameMatch) continue;
-                const player = nameMatch[1];
-                const message = chatMatch[2].trim();
-                if (/^!(?:help|帮助)$/i.test(message)) {
-                    try { this.sendScrollHelp(instanceId, player); } catch (e) {
-                        console.error(`[ScrollEngine:${instanceId}] 发送 !help 失败:`, e);
+            // 1. 玩家聊天事件（兼容队伍/称号前缀）
+            if (hasChatEvent || hasChatCommands) {
+                const chatMatch = line.match(/(?:<|\[Chat\]\s*<)([^<>]+)>\s*(.*)/);
+                if (chatMatch) {
+                    const inner = chatMatch[1].trim();
+                    const nameMatch = inner.match(/([a-zA-Z0-9_.-]{1,16})\s*$/);
+                    if (!nameMatch) continue;
+                    const playerName = nameMatch[1];
+                    const message = chatMatch[2].trim();
+                    if (/^!(?:help|帮助)$/i.test(message)) {
+                        try { this.sendScrollHelp(instanceId, playerName); } catch (e) {
+                            console.error(`[ScrollEngine:${instanceId}] 发送 !help 失败:`, e);
+                        }
+                        continue;
+                    }
+                    try {
+                        this.dispatchChatCommand(instanceId, playerName, message, line);
+                    } catch (e) {
+                        console.error(`[ScrollEngine:${instanceId}] 分发聊天指令失败:`, e);
+                    }
+                    if (hasChatEvent) {
+                        runtime.emit('player.chat', {
+                            instanceId,
+                            player: runtime.playerObject(playerName),
+                            message,
+                            raw: line,
+                            at: Date.now()
+                        });
                     }
                     continue;
                 }
-                try {
-                    if (this.dispatchChatCommand(instanceId, player, message, line)) continue;
-                } catch (e) {
-                    console.error(`[ScrollEngine:${instanceId}] 分发聊天指令失败:`, e);
-                }
-                for (const handler of holder.eventListeners.chat) {
-                    try { handler({ instanceId, player, message, raw: line }); } catch (e) {}
-                }
-                continue; // 聊天内容不参与死亡判定，避免玩家在聊天中伪造死亡消息
             }
 
-            // 成就/进度广播（支持 26.x 归一化日志与中英文客户端文本）
-            const bodyNoPrefix = body.replace(/^(?:\[[^\]]+\]\s*)+/, '');
-            const advMatch = bodyNoPrefix.match(/^([a-zA-Z0-9_.-]+)\s+(?:has made the advancement|has completed the challenge|has reached the goal|完成了进度|达成了进度|完成了挑战|达成了目标)\s*(?:\[([^\]]+)\]|(.+))?$/i);
-            if (advMatch) {
-                const advPlayer = advMatch[1];
-                const advName = (advMatch[2] || advMatch[3] || '').trim();
-                for (const handler of holder.eventListeners.advancement) {
-                    try { handler({ instanceId, player: advPlayer, advancement: advName, raw: line }); } catch (e) {}
-                }
+            // 2. 世界保存开始/完成事件（server.saving / server.saved）
+            if (hasSavingEvent && /(?:Saving the game|Saving worlds|正在保存|开始保存)/i.test(body)) {
+                runtime.emit('server.saving', { instanceId, at: Date.now() });
+                continue;
+            }
+            if (hasSavedEvent && /(?:Saved the game|保存完成|世界已保存)/i.test(body)) {
+                runtime.emit('server.saved', { instanceId, at: Date.now() });
                 continue;
             }
 
-            let player = null;
-            let deathReason = null;
-            const deathMatch = bodyNoPrefix.match(/^([a-zA-Z0-9_.-]+)\s+((?:was\s+|died\b|fell\s+|blew\s+up\b|burned\b|drowned\b|suffocated\b|starved\b|froze\b|hit\s+the\s+ground\b|experienced\s+kinetic\b|walked\s+into\b|tried\s+to\s+swim\b|discovered\s+the\s+floor\b|withered\b|succumbed\b|went\s+up\s+in\s+flames\b|went\s+off\s+with\s+a\s+bang\b|left\s+the\s+confines\b|squished\b|pricked\b|poked\b|crammed\b|roasted\b|frozen\b|speared\b|pummeled\b|squashed\b|skewered\b|obliterated\b|stung\b|struck\b|smote\b|slain\b|killed\b|crashed\b|dehydrated\b|didn't\s+want\s+to\s+live\b).*)$/i);
-            if (deathMatch) {
-                player = deathMatch[1];
-                deathReason = deathMatch[2].trim();
-            } else {
-                const cnDeath = bodyNoPrefix.match(/^([a-zA-Z0-9_.-]+)\s+((?:被|摔死|溺死|烧死|被射杀|被炸死|在墙里窒息|从高处摔落|饿死|冻死|窒息|烧焦|烤死|挤死|刺死|蛰死|被砸死).*)$/);
-                if (cnDeath) {
-                    player = cnDeath[1];
-                    deathReason = cnDeath[2].trim();
+            // 2.5 爆炸/高危实体事件（规范化事件，避免卷轴接触原始日志；排除聊天与普通死亡播报）
+            const looksLikeChatLine = /(?:<|\[Chat\]\s*<)[^<>]+>/.test(line);
+            const explosionMatch = !looksLikeChatLine && /(?:primed_tnt|explod(?:e|ed|ion)|\bTNT\b|Wither block|凋灵.*(?:爆炸|生成)|苦力怕.*爆炸|creeper.*explod)/i.test(body);
+            if (hasExplosionEvent && explosionMatch) {
+                let source = 'unknown';
+                if (/TNT|primed_tnt/i.test(body)) source = 'tnt';
+                else if (/Wither|凋灵/i.test(body)) source = 'wither';
+                else if (/creeper|苦力怕/i.test(body)) source = 'creeper';
+                runtime.emit('world.explosion', {
+                    instanceId,
+                    source,
+                    message: body,
+                    at: Date.now()
+                });
+                continue;
+            }
+
+            const bodyNoPrefix = body.replace(/^(?:\[[^\]]+\]\s*)+/, '');
+
+            // 3. 进度/成就广播（中英文客户端文本与 26.x 归一化日志）
+            if (hasAdvancementEvent) {
+                const advMatch = bodyNoPrefix.match(/^([a-zA-Z0-9_.-]+)\s+(?:has made the advancement|has completed the challenge|has reached the goal|完成了进度|达成了进度|完成了挑战|达成了目标)\s*(?:\[([^\]]+)\]|(.+))?$/i);
+                if (advMatch) {
+                    const advPlayer = advMatch[1];
+                    const advName = (advMatch[2] || advMatch[3] || '').trim();
+                    runtime.emit('player.advancement', {
+                        instanceId,
+                        player: runtime.playerObject(advPlayer),
+                        advancement: advName,
+                        raw: line,
+                        at: Date.now()
+                    });
+                    continue;
                 }
             }
-            if (player) {
-                for (const handler of holder.eventListeners.death) {
-                    try { handler({ instanceId, player, deathReason, reason: line.trim(), raw: line }); } catch (e) {}
+
+            // 4. 死亡事件（规范化 reasonCode，不依赖本地化文本）
+            if (hasDeathEvent) {
+                let player = null;
+                let deathReason = null;
+                const deathMatch = bodyNoPrefix.match(/^([a-zA-Z0-9_.-]+)\s+((?:was\s+|died\b|fell\s+|blew\s+up\b|burned\b|drowned\b|suffocated\b|starved\b|froze\b|hit\s+the\s+ground\b|experienced\s+kinetic\b|walked\s+into\b|tried\s+to\s+swim\b|discovered\s+the\s+floor\b|withered\b|succumbed\b|went\s+up\s+in\s+flames\b|went\s+off\s+with\s+a\s+bang\b|left\s+the\s+confines\b|squished\b|pricked\b|poked\b|crammed\b|roasted\b|frozen\b|speared\b|pummeled\b|squashed\b|skewered\b|obliterated\b|stung\b|struck\b|smote\b|slain\b|killed\b|crashed\b|dehydrated\b|didn't\s+want\s+to\s+live\b).*)$/i);
+                if (deathMatch) {
+                    player = deathMatch[1];
+                    deathReason = deathMatch[2].trim();
+                } else {
+                    const cnDeath = bodyNoPrefix.match(/^([a-zA-Z0-9_.-]+)\s+((?:被|摔死|溺死|烧死|被射杀|被炸死|在墙里窒息|从高处摔落|饿死|冻死|窒息|烧焦|烤死|挤死|刺死|蛰死|被砸死).*)$/);
+                    if (cnDeath) {
+                        player = cnDeath[1];
+                        deathReason = cnDeath[2].trim();
+                    }
+                }
+                if (player) {
+                    runtime.emit('player.death', {
+                        instanceId,
+                        player: runtime.playerObject(player),
+                        reasonCode: normalizeDeathReason(deathReason),
+                        message: deathReason,
+                        raw: line,
+                        at: Date.now()
+                    });
                 }
             }
         }
@@ -1679,25 +2351,44 @@ class ScrollEngine {
             const instDir = this.resolveInstanceDir(instanceId);
             const opsPath = path.join(instDir, 'ops.json');
             if (!fs.existsSync(opsPath)) return false;
-            const ops = JSON.parse(fs.readFileSync(opsPath, 'utf8'));
-            if (!Array.isArray(ops) || !ops.length) return false;
-            const nameLower = String(player || '').toLowerCase();
-            const uuidSet = new Set(ops.map(o => String(o && o.uuid || '').toLowerCase()).filter(Boolean));
-            let uuid = '';
-            try {
-                const cachePath = path.join(instDir, 'usercache.json');
-                if (fs.existsSync(cachePath)) {
-                    const arr = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
-                    const hit = Array.isArray(arr) ? arr.find(x => x && x.name && String(x.name).toLowerCase() === nameLower) : null;
-                    if (hit && hit.uuid) uuid = String(hit.uuid).toLowerCase();
+            const cachePath = path.join(instDir, 'usercache.json');
+            let opsMtime = 0, cacheMtime = 0;
+            try { opsMtime = fs.statSync(opsPath).mtimeMs; } catch (_) {}
+            try { if (fs.existsSync(cachePath)) cacheMtime = fs.statSync(cachePath).mtimeMs; } catch (_) {}
+            const holder = this.getOrCreateHolder(instanceId);
+            holder._opCache = holder._opCache || {};
+            const cacheKey = `${opsMtime}:${cacheMtime}`;
+            if (!holder._opCache[instanceId] || holder._opCache[`${instanceId}:key`] !== cacheKey) {
+                const ops = JSON.parse(fs.readFileSync(opsPath, 'utf8'));
+                const uuidByName = new Map();
+                if (cachePath && fs.existsSync(cachePath)) {
+                    try {
+                        const arr = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+                        if (Array.isArray(arr)) {
+                            for (const x of arr) {
+                                if (x && x.name && x.uuid) uuidByName.set(String(x.name).toLowerCase(), String(x.uuid).toLowerCase());
+                            }
+                        }
+                    } catch (_) {}
                 }
-            } catch (_) {}
-            return ops.some(o => {
-                if (!o) return false;
-                if (o.uuid && uuid && String(o.uuid).toLowerCase() === uuid) return true;
-                if (o.name && String(o.name).toLowerCase() === nameLower) return true;
-                return false;
-            });
+                const opNames = new Set();
+                const opUuids = new Set();
+                if (Array.isArray(ops)) {
+                    for (const o of ops) {
+                        if (!o) continue;
+                        if (o.name) opNames.add(String(o.name).toLowerCase());
+                        if (o.uuid) opUuids.add(String(o.uuid).toLowerCase());
+                    }
+                }
+                holder._opCache[instanceId] = { opNames, opUuids, uuidByName };
+                holder._opCache[`${instanceId}:key`] = cacheKey;
+            }
+            const cache = holder._opCache[instanceId];
+            if (!cache || !cache.opNames.size) return false;
+            const nameLower = String(player || '').toLowerCase();
+            if (cache.opNames.has(nameLower)) return true;
+            const uuid = cache.uuidByName.get(nameLower);
+            return !!(uuid && cache.opUuids.has(uuid));
         } catch (_) { return false; }
     }
 
@@ -1734,7 +2425,11 @@ class ScrollEngine {
             ? (typeof matchedRecord.manifest.name === 'object' ? (matchedRecord.manifest.name.zh || matchedRecord.manifest.name.en || matchedRecord.id) : (matchedRecord.manifest.name || matchedRecord.id))
             : (matchedRecord?.id || '');
         const reply = (msg) => {
-            try { this.sendCommand(instanceId, `tellraw ${player} ${JSON.stringify({ text: String(msg) })}`); } catch (_) {}
+            try {
+                const c = matchedRecord && matchedRecord.context;
+                const p = c && c.messages && c.messages.send ? c.messages.send(player, String(msg)) : null;
+                if (p && typeof p.catch === 'function') p.catch(() => {});
+            } catch (_) {}
         };
         if (matched.adminOnly && !this.isPlayerOp(instanceId, player)) {
             reply('§c[权限] 该命令仅管理员/OP 可用。');
@@ -1755,7 +2450,15 @@ class ScrollEngine {
             // 仅声明了元数据的旧版卷轴：放行给 onChat 自行解析
             return false;
         }
-        if (cooldownMs > 0) holder.commandCooldowns.set(cdKey, now);
+        if (cooldownMs > 0) {
+            holder.commandCooldowns.set(cdKey, now);
+            if (holder.commandCooldowns.size > 500) {
+                const cutoff = now - 3600 * 1000;
+                for (const [k, ts] of holder.commandCooldowns) {
+                    if (ts < cutoff) holder.commandCooldowns.delete(k);
+                }
+            }
+        }
         const argsText = text.slice(token.length).trim();
         const args = argsText ? argsText.split(/\s+/) : [];
         const ctx = matchedRecord.context;
@@ -1771,9 +2474,24 @@ class ScrollEngine {
             scrollName,
             reply,
             sendMessage: reply,
-            broadcast: (msg) => ctx.broadcast(msg),
-            sendActionBar: (msg) => ctx.sendActionBar(player, msg),
-            playSound: (sound) => ctx.playSound(player, sound),
+            broadcast: (msg) => {
+                try {
+                    const p = ctx.messages && ctx.messages.send ? ctx.messages.send('@a', String(msg)) : null;
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                } catch (_) {}
+            },
+            sendActionBar: (msg) => {
+                try {
+                    const p = ctx.messages && ctx.messages.actionbar ? ctx.messages.actionbar(player, String(msg)) : null;
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                } catch (_) {}
+            },
+            playSound: (sound) => {
+                try {
+                    const p = ctx.messages && ctx.messages.sound ? ctx.messages.sound(player, sound) : null;
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                } catch (_) {}
+            },
             dataDir: ctx.dataDir,
             storage: ctx.storage,
             playerData: ctx.playerData,
@@ -1890,6 +2608,9 @@ class ScrollEngine {
                 console.error(`[ScrollEngine:${instanceId}] 执行 serverStart 钩子失败:`, e);
             }
         }
+        try {
+            this.getBridgeRuntime(instanceId).emit('server.start', { instanceId, at: Date.now() });
+        } catch (_) {}
     }
 
     /**
@@ -1904,6 +2625,9 @@ class ScrollEngine {
                 console.error(`[ScrollEngine:${instanceId}] 执行 serverStop 钩子失败:`, e);
             }
         }
+        try {
+            this.getBridgeRuntime(instanceId).emit('server.stop', { instanceId, at: Date.now() });
+        } catch (_) {}
     }
 
     /**
@@ -1918,6 +2642,14 @@ class ScrollEngine {
                 console.error(`[ScrollEngine:${instanceId}] 执行 playerJoin 钩子失败:`, e);
             }
         }
+        try {
+            const runtime = this.getBridgeRuntime(instanceId);
+            runtime.emit('player.join', {
+                instanceId,
+                player: runtime.playerObject(player),
+                at: Date.now()
+            });
+        } catch (_) {}
     }
 
     /**
@@ -1932,6 +2664,14 @@ class ScrollEngine {
                 console.error(`[ScrollEngine:${instanceId}] 执行 playerQuit 钩子失败:`, e);
             }
         }
+        try {
+            const runtime = this.getBridgeRuntime(instanceId);
+            runtime.emit('player.quit', {
+                instanceId,
+                player: runtime.playerObject(player),
+                at: Date.now()
+            });
+        } catch (_) {}
     }
 
     /**
@@ -1950,6 +2690,12 @@ class ScrollEngine {
             if (!manifest) continue;
 
             const record = holder.scrolls.get(scrollId);
+            const incompatibleRecord = holder.incompatible ? holder.incompatible.get(scrollId) : null;
+            const manifestCheck = validateManifest(manifest);
+            const compatibilityErrors = incompatibleRecord
+                ? (incompatibleRecord.compatibility?.errors || [])
+                : (manifestCheck.ok ? [] : manifestCheck.errors);
+            const compatible = manifestCheck.ok && !incompatibleRecord;
             list.push({
                 id: scrollId,
                 instanceId,
@@ -1960,10 +2706,16 @@ class ScrollEngine {
                 icon: manifest.icon || 'fa-scroll',
                 category: manifest.category || 'tools',
                 color: manifest.color || '#8b5cf6',
-                enabled: manifest.enabled !== false,
+                enabled: compatible && manifest.enabled !== false,
                 active: record ? record.active : false,
-                error: record ? record.error : null,
+                error: record ? record.error : (incompatibleRecord ? incompatibleRecord.error : (compatible ? null : '不兼容：' + describeErrors(compatibilityErrors))),
                 lastError: record ? (record.lastError || null) : null,
+                apiVersion: manifest.apiVersion !== undefined && manifest.apiVersion !== null ? String(manifest.apiVersion) : null,
+                requires: Array.isArray(manifest.requires) ? manifest.requires : [],
+                optional: Array.isArray(manifest.optional) ? manifest.optional : [],
+                compatible,
+                compatibility: { ok: compatible, errors: compatibilityErrors },
+                incompatibleReason: compatible ? null : describeErrors(compatibilityErrors),
                 config: manifest.config || {},
                 configSchema: manifest.configSchema || [],
                 permissions: Array.isArray(manifest.permissions) ? manifest.permissions : [],
@@ -2038,6 +2790,183 @@ class ScrollEngine {
     }
 
     /**
+     * 卷轴调试台：聚合兼容层状态 + 运行遥测 + 已加载卷轴详情
+     */
+    getDebugState(instanceId) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const holder = this.getOrCreateHolder(iid);
+        const runtime = this.getBridgeRuntime(iid);
+        const caps = Array.from(runtime.getCapabilities());
+        const capSet = new Set(caps);
+        const codeLayers = {};
+        try {
+            const capsMod = require('./bridge/capabilities.js');
+            for (const c of caps) codeLayers[c] = capsMod.getSupportedLayers(c);
+        } catch (_) {}
+        const bridge = this.getBridgeStatus(iid);
+        const snap = typeof runtime.getDebugSnapshot === 'function' ? runtime.getDebugSnapshot()
+            : { startedAt: Date.now(), events: [], commands: [], errors: [], apiCalls: [], scrolls: {} };
+        const allScrolls = this.getAllScrolls(iid);
+        const scrolls = allScrolls.map(item => {
+            const rec = holder.scrolls.get(item.id);
+            const debugScroll = (snap.scrolls && snap.scrolls[item.id]) || { api: {}, listeners: { total: 0, errors: 0, events: {} } };
+            const requires = Array.isArray(item.requires) ? item.requires : [];
+            const optional = Array.isArray(item.optional) ? item.optional : [];
+            const requiresMissing = requires.filter(c => !capSet.has(c));
+            const optionalMissing = optional.filter(c => !capSet.has(c));
+            const semanticListeners = [];
+            for (const [ev, set] of (holder.semanticEvents || new Map())) {
+                let count = 0;
+                for (const h of set) if (h && h.__owner === item.id) count++;
+                if (count > 0) semanticListeners.push({ event: ev, count });
+            }
+            let storageKeys = 0;
+            let storageSize = 0;
+            try {
+                const f = path.join(holder.scrollDataDir, item.id, 'storage.json');
+                if (fs.existsSync(f)) {
+                    storageSize = fs.statSync(f).size;
+                    try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); storageKeys = Object.keys(j || {}).length; } catch (_) {}
+                }
+            } catch (_) {}
+            const registeredCommands = rec && Array.isArray(rec.commands) ? rec.commands.map(c => ({
+                command: c.command,
+                aliases: c.aliases || [],
+                description: c.description || '',
+                usage: c.usage || '',
+                cooldown: c.cooldown || 0,
+                adminOnly: !!c.adminOnly,
+                hidden: !!c.hidden
+            })) : [];
+            return {
+                id: item.id,
+                name: item.name,
+                version: item.version,
+                apiVersion: item.apiVersion,
+                enabled: item.enabled,
+                active: item.active,
+                compatible: item.compatible,
+                error: item.error,
+                lastError: item.lastError,
+                incompatibleReason: item.incompatibleReason,
+                requires,
+                optional,
+                requiresMissing,
+                optionalMissing,
+                semanticListeners,
+                listenerCount: semanticListeners.reduce((a, b) => a + b.count, 0),
+                timers: rec && rec.timers ? rec.timers.size : 0,
+                loadedAt: rec ? (rec.loadedAt || null) : null,
+                registeredCommands,
+                storageKeys,
+                storageSize,
+                debug: debugScroll
+            };
+        });
+        let logs = [];
+        try { logs = this.getLogs(iid) || []; } catch (_) { logs = []; }
+        return {
+            instanceId: iid,
+            at: Date.now(),
+            bridge,
+            capabilities: caps,
+            capabilityLayers: codeLayers,
+            scrolls,
+            debug: {
+                startedAt: snap.startedAt || Date.now(),
+                events: snap.events.slice(-150),
+                commands: snap.commands.slice(-150),
+                errors: snap.errors.slice(-100),
+                apiCalls: snap.apiCalls.slice(-250)
+            },
+            logs: Array.isArray(logs) ? logs.slice(-120) : []
+        };
+    }
+
+    /**
+     * 调试台：向当前实例注入一个规范化语义事件（会真实触发已启用卷轴的事件处理逻辑）
+     */
+    emitDebugEvent(instanceId, eventName, input = {}) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const name = String(eventName || '').trim();
+        if (!EVENT_NAMES.includes(name)) throw new Error(`未知事件名: ${name}`);
+        const runtime = this.getBridgeRuntime(iid);
+        const ip = (input && typeof input === 'object') ? input : {};
+        const payload = { instanceId: iid, at: Date.now() };
+        const playerRaw = ip.player !== undefined ? ip.player : (ip.playerName !== undefined ? ip.playerName : 'DebugPlayer');
+        const playerName = typeof playerRaw === 'string' ? playerRaw.trim() : (playerRaw && playerRaw.name ? String(playerRaw.name) : '');
+        const safePlayerName = playerName && /^[A-Za-z0-9_]{1,16}$/.test(playerName) ? playerName : 'DebugPlayer';
+        if (name.startsWith('player.')) payload.player = runtime.playerObject(safePlayerName);
+        if (name === 'player.chat') {
+            payload.message = String(ip.message ?? '');
+            payload.raw = `<${payload.player.name}> ${payload.message}`;
+        } else if (name === 'player.death') {
+            payload.message = String(ip.message ?? '');
+            payload.reasonCode = ip.reasonCode || normalizeDeathReason(payload.message);
+            payload.raw = payload.message;
+        } else if (name === 'player.advancement') {
+            payload.advancement = String(ip.advancement || ip.message || 'Debug Advancement');
+        } else if (name === 'world.explosion') {
+            payload.source = String(ip.source || 'debug');
+            payload.message = String(ip.message || 'Debug explosion');
+        } else if (name === 'world.time') {
+            payload.time = Number(ip.time ?? 0);
+            if (ip.day !== undefined) payload.day = Number(ip.day);
+        } else if (name === 'world.weather') {
+            payload.weather = String(ip.weather || 'clear');
+        } else if (name === 'world.gamerules.updated') {
+            payload.gamerule = ip.gamerule || { key: 'debug_rule', value: true };
+        } else if (name === 'world.upgrade') {
+            payload.phase = String(ip.phase || 'started');
+            if (ip.progress !== undefined) payload.progress = Number(ip.progress);
+            if (ip.reason !== undefined) payload.reason = String(ip.reason);
+        } else if (name === 'server.management') {
+            payload.group = String(ip.group || 'operators');
+            payload.action = String(ip.action || 'added');
+            payload.entry = ip.entry || { name: safePlayerName };
+        } else if (name === 'server.status') {
+            payload.status = ip.status || { started: true, players: [], version: { name: runtime.getMcVersion() } };
+        }
+        runtime.emit(name, payload);
+        return { success: true, event: name, payload };
+    }
+
+    /**
+     * 调试台：模拟玩家在聊天栏输入消息（触发 player.chat 与已注册聊天命令）
+     */
+    debugSimulateChat(instanceId, playerName, message) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const name = String(playerName || '').trim();
+        if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) throw new Error('无效的玩家名（1-16 位字母/数字/下划线）');
+        const msg = String(message ?? '').trim();
+        if (!msg) throw new Error('消息不能为空');
+        const runtime = this.getBridgeRuntime(iid);
+        const rawLine = `<${name}> ${msg}`;
+        if (/^!(?:help|帮助)$/i.test(msg)) {
+            try { this.sendScrollHelp(iid, name); } catch (_) {}
+        } else {
+            try { this.dispatchChatCommand(iid, name, msg, rawLine); } catch (err) {
+                console.error(`[ScrollEngine:${iid}] 调试聊天指令分发失败:`, err);
+            }
+        }
+        runtime.emit('player.chat', {
+            instanceId: iid,
+            player: runtime.playerObject(name),
+            message: msg,
+            raw: rawLine,
+            at: Date.now()
+        });
+        return { success: true };
+    }
+
+    clearDebugState(instanceId) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const runtime = this.getBridgeRuntime(iid);
+        if (runtime && typeof runtime.clearDebug === 'function') runtime.clearDebug();
+        return { success: true };
+    }
+
+    /**
      * 注册 REST API 路由 (集成 withInstance 中间件)
      */
     registerRoutes(app, requireAuth, withInstance, requirePermission) {
@@ -2085,6 +3014,43 @@ class ScrollEngine {
             });
         });
 
+        // 调试台：状态快照 / 事件注入 / 模拟聊天 / 清空遥测
+        router.get('/debug/state', scrollGuard, withInstance, (req, res) => {
+            try {
+                res.json(this.getDebugState(req.instanceId));
+            } catch (err) {
+                res.status(500).json({ error: '获取调试状态失败: ' + err.message });
+            }
+        });
+
+        router.post('/debug/emit', scrollGuard, withInstance, (req, res) => {
+            try {
+                const eventName = String((req.body && (req.body.event || req.body.eventName)) || '').trim();
+                if (!eventName) return res.status(400).json({ error: '缺少事件名 event' });
+                const result = this.emitDebugEvent(req.instanceId, eventName, req.body.payload || {});
+                res.json({ ...result, state: this.getDebugState(req.instanceId) });
+            } catch (err) {
+                res.status(400).json({ success: false, error: err.message });
+            }
+        });
+
+        router.post('/debug/chat', scrollGuard, withInstance, (req, res) => {
+            try {
+                const result = this.debugSimulateChat(req.instanceId, req.body && req.body.player, req.body && req.body.message);
+                res.json({ ...result, state: this.getDebugState(req.instanceId) });
+            } catch (err) {
+                res.status(400).json({ success: false, error: err.message });
+            }
+        });
+
+        router.post('/debug/clear', scrollGuard, withInstance, (req, res) => {
+            try {
+                res.json({ ...this.clearDebugState(req.instanceId), state: this.getDebugState(req.instanceId) });
+            } catch (err) {
+                res.status(500).json({ error: err.message });
+            }
+        });
+
         // 2. 切换当前实例指定卷轴的启用状态
         router.post('/:id/toggle', scrollGuard, withInstance, async (req, res) => {
             const id = sanitizeScrollId(req.params.id);
@@ -2093,6 +3059,17 @@ class ScrollEngine {
             if (!manifest) return res.status(404).json({ error: '卷轴不存在' });
 
             const enabled = req.body.enabled !== undefined ? Boolean(req.body.enabled) : !manifest.enabled;
+            if (enabled) {
+                const holder = this.getOrCreateHolder(req.instanceId);
+                const dirCheck = validateScrollDirectory(path.join(holder.scrollsDir, id));
+                if (!dirCheck.ok) {
+                    return res.status(400).json({
+                        error: '卷轴不兼容：' + describeErrors(dirCheck.errors),
+                        code: dirCheck.errors[0]?.code || ERROR_CODES.INVALID_MANIFEST,
+                        issues: dirCheck.errors
+                    });
+                }
+            }
             manifest.enabled = enabled;
             this.saveManifest(req.instanceId, id, manifest);
 
@@ -2118,6 +3095,16 @@ class ScrollEngine {
             if (!id) return res.status(400).json({ error: '无效的卷轴 ID' });
             const manifest = this.readManifest(req.instanceId, id);
             if (!manifest) return res.status(404).json({ error: '卷轴不存在' });
+
+            const holderForCheck = this.getOrCreateHolder(req.instanceId);
+            const dirCheck = validateScrollDirectory(path.join(holderForCheck.scrollsDir, id));
+            if (!dirCheck.ok) {
+                return res.status(400).json({
+                    error: '卷轴不兼容：' + describeErrors(dirCheck.errors),
+                    code: dirCheck.errors[0]?.code || ERROR_CODES.INVALID_MANIFEST,
+                    issues: dirCheck.errors
+                });
+            }
 
             const checked = this.validateConfigPatch(manifest, req.body.config || {});
             if (!checked.ok) return res.status(400).json({ error: checked.error });
@@ -2192,6 +3179,22 @@ class ScrollEngine {
             const entryPath = path.resolve(scrollDir, entryRel);
             if (!isPathWithin(entryPath, scrollDir)) {
                 return res.status(400).json({ error: '无效的卷轴入口路径' });
+            }
+
+            // 保存前强制兼容层契约校验（manifest + 源码旧接口扫描）
+            if (manifestObj) {
+                const manifestCheck = validateManifest(manifestObj);
+                const saveIssues = manifestCheck.errors.slice();
+                if (typeof code === 'string') {
+                    saveIssues.push(...scanSourceCode(code, entryRel));
+                }
+                if (!manifestCheck.ok || saveIssues.length) {
+                    return res.status(400).json({
+                        error: '卷轴不兼容：' + describeErrors(saveIssues),
+                        code: saveIssues[0]?.code || ERROR_CODES.INVALID_MANIFEST,
+                        issues: saveIssues
+                    });
+                }
             }
 
             if (typeof manifestStr === 'string') {
@@ -2270,6 +3273,22 @@ class ScrollEngine {
                 const entryRel = resolveScrollEntryRel(meta);
                 if (!zip.getEntry(entryRel)) {
                     throw new Error(`无效的卷轴包：缺少入口文件 ${entryRel}`);
+                }
+
+                // 强制兼容层契约校验：缺少 apiVersion / 使用旧接口 / 未知能力的卷轴直接拒绝
+                const sources = [];
+                for (const entry of zip.getEntries()) {
+                    if (!entry || entry.isDirectory || !/\.(?:js|cjs|mjs)$/i.test(entry.entryName || '')) continue;
+                    try { sources.push({ name: entry.entryName, code: entry.getData().toString('utf8') }); } catch (_) {}
+                }
+                const packageCheck = validateScrollPackage(meta, sources);
+                if (!packageCheck.ok) {
+                    try { fs.unlinkSync(req.file.path); } catch (_) {}
+                    return res.status(400).json({
+                        error: '卷轴不兼容：' + describeErrors(packageCheck.errors),
+                        code: packageCheck.errors[0]?.code || ERROR_CODES.INVALID_MANIFEST,
+                        issues: packageCheck.errors
+                    });
                 }
 
                 // 包哈希与静态风险扫描（辅助安全提示，不阻断旧版兼容卷轴）
@@ -2361,6 +3380,16 @@ class ScrollEngine {
                     }
                 } catch (_) { }
 
+                // 安装前再次校验（防止临时目录在预览后被替换为旧卷轴/旧接口）
+                const confirmCheck = validateScrollDirectory(resolvedTempDir);
+                if (!confirmCheck.ok) {
+                    return res.status(400).json({
+                        error: '卷轴不兼容：' + describeErrors(confirmCheck.errors),
+                        code: confirmCheck.errors[0]?.code || ERROR_CODES.INVALID_MANIFEST,
+                        issues: confirmCheck.errors
+                    });
+                }
+
                 const holder = this.getOrCreateHolder(req.instanceId);
                 const targetDir = path.join(holder.scrollsDir, safeScrollId);
                 if (!isPathWithin(targetDir, holder.scrollsDir)) {
@@ -2441,6 +3470,22 @@ class ScrollEngine {
                 if (sanitizeScrollId(zipManifest.id) !== id) {
                     return res.status(400).json({ error: '卷轴包 ID 与请求 ID 不一致' });
                 }
+                // 强制兼容层契约校验：旧卷轴 / 旧接口直接拒绝
+                {
+                    const remoteSources = [];
+                    for (const entry of zip.getEntries()) {
+                        if (!entry || entry.isDirectory || !/\.(?:js|cjs|mjs)$/i.test(entry.entryName || '')) continue;
+                        try { remoteSources.push({ name: entry.entryName, code: entry.getData().toString('utf8') }); } catch (_) {}
+                    }
+                    const remoteCheck = validateScrollPackage(zipManifest, remoteSources);
+                    if (!remoteCheck.ok) {
+                        return res.status(400).json({
+                            error: '卷轴不兼容：' + describeErrors(remoteCheck.errors),
+                            code: remoteCheck.errors[0]?.code || ERROR_CODES.INVALID_MANIFEST,
+                            issues: remoteCheck.errors
+                        });
+                    }
+                }
                 // 商店索引提供 sha256 时校验压缩包完整性
                 let expectedSha = typeof req.body.sha256 === 'string' ? req.body.sha256 : '';
                 if (!expectedSha) {
@@ -2496,8 +3541,21 @@ class ScrollEngine {
                 const cleanVer = (v) => String(v || '').replace(/^[vV]/, '').trim();
                 const result = marketItems.map(item => {
                     const inst = installedMap.get(item.id);
+                    const compatCheck = validateManifest({
+                        id: item.id,
+                        apiVersion: item.apiVersion,
+                        requires: item.requires,
+                        optional: item.optional,
+                        minVersion: item.minVersion,
+                        maxVersion: item.maxVersion
+                    });
                     return {
                         ...item,
+                        apiVersion: item.apiVersion !== undefined && item.apiVersion !== null ? String(item.apiVersion) : null,
+                        requires: Array.isArray(item.requires) ? item.requires : [],
+                        optional: Array.isArray(item.optional) ? item.optional : [],
+                        compatible: compatCheck.ok,
+                        compatibility: { ok: compatCheck.ok, errors: compatCheck.errors },
                         installed: !!inst,
                         installedVersion: inst ? inst.version : null,
                         hasUpdate: inst ? (cleanVer(inst.version) !== cleanVer(item.version)) : false

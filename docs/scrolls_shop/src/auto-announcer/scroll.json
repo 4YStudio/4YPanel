@@ -1,0 +1,77 @@
+{
+    "id": "auto-announcer",
+    "name": {
+        "zh": "定时智能公告姬",
+        "en": "Auto Announcer"
+    },
+    "version": "2.0.0",
+    "author": "4YStudio",
+    "description": {
+        "zh": "定时循环播报服务器规则、QQ交流群、赞助或温馨提示。支持聊天栏轮播、ActionBar 跑马灯、提示音效，以及玩家进服欢迎展示与聊天栏输入 !rules 快速查阅。",
+        "en": "Periodically broadcasts server rules, group links, and tips. Supports chat rotation, ActionBar ticker, sound effects, join-display, and !rules chat command."
+    },
+    "category": "interactive",
+    "icon": "fa-bullhorn",
+    "color": "#f59e0b",
+    "configSchema": {
+        "intervalMinutes": {
+            "type": "number",
+            "title": "广播间隔 (分钟)",
+            "default": 5,
+            "min": 1,
+            "max": 120,
+            "description": "循环发送下一条公告的等待时间"
+        },
+        "messages": {
+            "type": "string",
+            "title": "公告列表 (每行一条)",
+            "default": "§6[公告] §f欢迎来到服务器，请文明游戏，遵守服务器规则！\n§a[提示] §f在聊天栏输入 §e!rules §f可随时查看本服所有公告与指引！\n§b[社区] §f加入官方玩家交流群，获取最新周目动态与活动福利！\n§e[安全] §f请妥善保管贵重物资，切勿向任何人透露账号密码！",
+            "description": "多条公告按行分割，将按顺序循环轮播展示"
+        },
+        "broadcastMode": {
+            "type": "select",
+            "title": "展示形式",
+            "default": "both",
+            "options": [
+                "both",
+                "chat",
+                "actionbar"
+            ],
+            "description": "both (聊天栏+底部ActionBar), chat (仅聊天栏), actionbar (仅底部快捷栏)"
+        },
+        "enableSound": {
+            "type": "boolean",
+            "title": "伴随清脆提示音",
+            "default": true,
+            "description": "播报时播放提示音（经验球拾取音效）以吸引玩家注意"
+        },
+        "showOnJoin": {
+            "type": "boolean",
+            "title": "玩家进服欢迎展示",
+            "default": true,
+            "description": "玩家进入服务器后延迟 3 秒私信展示当前公告"
+        },
+        "enableChatCommand": {
+            "type": "boolean",
+            "title": "启用玩家快捷查阅指令",
+            "default": true,
+            "description": "玩家输入 !rules、!help、!公告 时向其私信完整公告指引"
+        }
+    },
+    "apiVersion": "1",
+    "requires": [
+        "commands.register",
+        "messages.send"
+    ],
+    "optional": [
+        "messages.actionbar",
+        "messages.sound",
+        "events.player.join"
+    ],
+    "permissions": [
+        "command",
+        "events",
+        "storage",
+        "schedule"
+    ]
+}

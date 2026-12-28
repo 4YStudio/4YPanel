@@ -120,7 +120,7 @@ export default {
                                                 </button>
                                                 <div class="form-check form-switch m-0 me-1">
                                                     <input class="form-check-input cursor-pointer" type="checkbox" :checked="scroll.enabled"
-                                                        @change="toggleScroll(scroll)" :disabled="toggling === scroll.id">
+                                                        @change="toggleScroll(scroll)" :disabled="toggling === scroll.id || scroll.compatible === false">
                                                 </div>
                                                 <button class="btn btn-sm btn-outline-secondary px-2 py-0" @click="exportScroll(scroll)" style="font-size: 0.72rem; border-radius: 8px;" :title="$t('scrolls.export') || '导出'">
                                                     <i class="fa-solid fa-download"></i>
@@ -484,6 +484,31 @@ export default {
                                         </div>
                                     </div>
 
+                                    <div class="mt-3">
+                                        <div class="text-muted mb-2 fw-semibold" style="font-size: 0.7rem; letter-spacing: 0.02em;">
+                                            <i class="fa-solid fa-plug-circle-bolt me-1"></i>原生桥状态
+                                        </div>
+                                        <div class="p-2 rounded-3 small" style="background: rgba(139, 92, 246, 0.08); font-size: 0.72rem; line-height: 1.7;">
+                                            <div>
+                                                模式：
+                                                <strong :style="{ color: sysRuntime.bridge?.native ? '#22c55e' : '#f59e0b' }">
+                                                    {{ sysRuntime.bridge?.native ? '原生 (MSMP 已连接)' : '降级 (命令 + 日志)' }}
+                                                </strong>
+                                            </div>
+                                            <div>
+                                                MSMP：
+                                                <span v-if="sysRuntime.bridge?.smp?.connected">已连接 · 协议 {{ sysRuntime.bridge.smp.protocolVersion || '未知' }}</span>
+                                                <span v-else class="text-muted">未连接{{ sysRuntime.bridge?.smp?.lastError ? (' · ' + sysRuntime.bridge.smp.lastError) : '' }}</span>
+                                            </div>
+                                            <div>
+                                                RCON：
+                                                <span v-if="sysRuntime.bridge?.rcon?.connected">已连接 (127.0.0.1:{{ sysRuntime.bridge.rcon.port }})</span>
+                                                <span v-else class="text-muted">未连接{{ sysRuntime.bridge?.rcon?.lastError ? (' · ' + sysRuntime.bridge.rcon.lastError) : '' }}</span>
+                                            </div>
+                                            <div>可用能力数：{{ sysRuntime.bridge?.capabilities?.length || 0 }}</div>
+                                        </div>
+                                    </div>
+
                                     <div class="scroll-sys-note p-2 mt-3 d-flex align-items-start gap-2">
                                         <i class="fa-solid fa-circle-info mt-1" style="color: #8b5cf6;"></i>
                                         <span>{{ $t('scrolls.sys_apply_hint') }}</span>
@@ -598,7 +623,13 @@ export default {
             enabledScrolls: 0,
             silenced: false,
             effectiveSilence: false,
-            mode: 'auto'
+            mode: 'auto',
+            bridge: {
+                native: false,
+                smp: { connected: false, protocolVersion: null, lastError: null },
+                rcon: { connected: false, port: null, lastError: null },
+                capabilities: []
+            }
         });
 
         const feedbackOptions = [
@@ -653,6 +684,14 @@ export default {
                 sysRuntime.silenced = !!data.runtime.silenced;
                 sysRuntime.effectiveSilence = !!data.runtime.effectiveSilence;
                 sysRuntime.mode = data.runtime.mode || sysSettings.commandFeedback;
+                if (data.runtime.bridge) {
+                    sysRuntime.bridge = {
+                        native: !!data.runtime.bridge.native,
+                        smp: data.runtime.bridge.smp || { connected: false, protocolVersion: null, lastError: null },
+                        rcon: data.runtime.bridge.rcon || { connected: false, port: null, lastError: null },
+                        capabilities: data.runtime.bridge.capabilities || []
+                    };
+                }
             }
         };
 

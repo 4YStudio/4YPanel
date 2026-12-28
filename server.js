@@ -36,9 +36,9 @@ try {
 } catch (_) {}
 
 const pkgInfo = (() => {
-    try { return require('./package.json'); } catch (e) { return { version: '2.6.16' }; }
+    try { return require('./package.json'); } catch (e) { return { version: '2.6.17' }; }
 })();
-const APP_VERSION = pkgInfo.version || '2.6.16';
+const APP_VERSION = pkgInfo.version || '2.6.17';
 const STARTUP_TIME = Date.now();
 const APP_CODENAME = 'Universal Multi-Architecture Support';
 const MODRINTH_UA = `CloudSpeak/4YPanel/${APP_VERSION} (henvei@cloudspeak.com)`;
@@ -1953,21 +1953,34 @@ if (!isSingleProcess && cluster.isPrimary) {
     };
 
     const appendLog = (instanceId, msg) => {
-        const state = getOrCreateInstanceState(instanceId);
-        state.logHistory.push(msg);
-        // 批量平滑裁剪（超过上限 100 行时一次性裁剪溢出头部），消除频繁 shift() 引发的高频元素重排与 GC 抖动
-        if (state.logHistory.length > MAX_LOG_HISTORY + 100) {
-            state.logHistory.splice(0, state.logHistory.length - MAX_LOG_HISTORY);
+        // 卷轴系统开启「隐藏指令输出」时，过滤面板控制台/日志中的卷轴指令回显及其服务端响应；
+        // 过滤仅作用于展示层，原始日志仍会继续分发给卷轴与插件事件处理器。
+        let displayMsg = msg;
+        if (scrollEngine && typeof scrollEngine.filterConsoleMessageForDisplay === 'function') {
+            try {
+                displayMsg = scrollEngine.filterConsoleMessageForDisplay(instanceId, msg);
+            } catch (_) {
+                displayMsg = msg;
+            }
         }
 
-        // Emit to instance-specific channel
-        io.emit(`console:${instanceId}`, msg);
-        // For backward compatibility with single-instance frontend (temp)
-        if (instanceId === instanceConfig.activeInstanceId) io.emit('console', msg);
+        if (displayMsg) {
+            const state = getOrCreateInstanceState(instanceId);
+            state.logHistory.push(displayMsg);
+            // 批量平滑裁剪（超过上限 100 行时一次性裁剪溢出头部），消除频繁 shift() 引发的高频元素重排与 GC 抖动
+            if (state.logHistory.length > MAX_LOG_HISTORY + 100) {
+                state.logHistory.splice(0, state.logHistory.length - MAX_LOG_HISTORY);
+            }
 
-        const instDir = getInstanceDir(instanceId);
-        if (instDir) {
-            fs.appendFile(path.join(instDir, 'panel.log'), msg, () => { });
+            // Emit to instance-specific channel
+            io.emit(`console:${instanceId}`, displayMsg);
+            // For backward compatibility with single-instance frontend (temp)
+            if (instanceId === instanceConfig.activeInstanceId) io.emit('console', displayMsg);
+
+            const instDir = getInstanceDir(instanceId);
+            if (instDir) {
+                fs.appendFile(path.join(instDir, 'panel.log'), displayMsg, () => { });
+            }
         }
 
         // Notify plugin system's log handlers (正常化 26.x 的 System chat / 时间 / 规则输出，兼容旧正则)
@@ -1978,6 +1991,17 @@ if (!isSingleProcess && cluster.isPrimary) {
 
 
     app.use(express.static(path.join(__dirname, 'public')));
+    // 公开资源包下载（供 Minecraft 客户端 resource-pack URL 拉取，无需登录）
+    const RESOURCEPACK_DIR = path.join(DATA_DIR, 'resourcepack');
+    fs.ensureDirSync(RESOURCEPACK_DIR);
+    app.get('/api/resourcepack/:file', (req, res) => {
+        const name = path.basename(String(req.params.file || ''));
+        if (!name || !/^[A-Za-z0-9._-]+$/.test(name)) return res.status(400).end();
+        const fp = path.join(RESOURCEPACK_DIR, name);
+        if (!fs.existsSync(fp)) return res.status(404).end();
+        res.setHeader('Content-Type', 'application/zip');
+        res.sendFile(fp);
+    });
     app.use('/dev-guide', (req, res) => res.redirect('https://4ystudio.github.io/4YPanel/'));
     app.use('/scrolls-guide', (req, res) => res.redirect('https://4ystudio.github.io/4YPanel/scrolls-guide/'));
     app.use('/scrolls-market.html', (req, res) => res.redirect('https://4ystudio.github.io/4YPanel/scrolls-market.html'));
@@ -7180,12 +7204,12 @@ threaded_server_support=false
                             connections.set(conn[1], { ip: conn[2] || conn[3], port: conn[4] });
                             state.playerConnections.set(conn[1], { ip: conn[2] || conn[3], port: conn[4] });
                         }
-                        const left = line.match(/(?:^|\]:\s*)([A-Za-z0-9_]{1,16})\s+(?:left the game|lost connection)/i);
+                        const left = line.match(/(?:^|\]:\s*)(?:\[[^\]]+\]\s*)*([A-Za-z0-9_]{1,16})\s+(?:left the game|lost connection)/i);
                         if (left) {
                             connections.delete(left[1]);
                             state.playerConnections.delete(left[1]);
                         }
-                        const legacy = line.match(/\[Server thread\/INFO\]:\s+([A-Za-z0-9_]{1,16})\s.*?\((\d+)ms\)/);
+                        const legacy = line.match(/\[Server thread\/INFO\]:\s+(?:\[[^\]]+\]\s*)*([A-Za-z0-9_]{1,16})\s.*?\((\d+)ms\)/);
                         if (legacy) legacyPings[legacy[1]] = parseInt(legacy[2], 10);
                     }
                 } catch (_) {}
@@ -7566,7 +7590,8 @@ threaded_server_support=false
 
                     // 1. /list 指令响应解析（校准在线玩家）
                     // 兼容: "There are 1 of a max of 20 players online: Henvei", "There are 1/20 players online: Henvei", "共有 1 个在线玩家: Henvei"
-                    const listMatch = cleanMsg.match(/(?:There are|共有)\s*(\d+)[^:：]*[:：]\s*(.*)$/i);
+                    // 必须出现 players online / 在线玩家，否则 "There are 2 objective(s): [pg_ui], [pg_mob_kills]" 会被误当成玩家列表
+                    const listMatch = cleanMsg.match(/(?:There are|共有)\s*(\d+)[^:：]{0,40}?(?:players online|在线玩家)[^:：]*[:：]\s*(.*)$/i);
                     if (listMatch) {
                         const count = parseInt(listMatch[1], 10);
                         const rawNames = listMatch[2].trim();
@@ -7594,7 +7619,7 @@ threaded_server_support=false
                     }
 
                     // 2. 玩家加入游戏（支持英文、中文、Not Secure、带前缀/特殊符号用户名）
-                    const join = cleanMsg.match(/^([a-zA-Z0-9_.* -]+?)\s+(?:joined the game|加入了游戏)/i);
+                    const join = cleanMsg.match(/^(?:\[[^\]]+\]\s*)*([a-zA-Z0-9_.* -]+?)\s+(?:joined the game|加入了游戏)/i);
                     if (join) {
                         const playerName = sanitizePlayerName(join[1]);
                         if (playerName) {
@@ -7612,7 +7637,7 @@ threaded_server_support=false
                     }
 
                     // 3. 玩家离开游戏或掉线（支持 left the game, 离开了游戏, lost connection: Disconnected）
-                    const leave = cleanMsg.match(/^([a-zA-Z0-9_.* -]+?)\s+(?:left the game|离开了游戏|lost connection)/i);
+                    const leave = cleanMsg.match(/^(?:\[[^\]]+\]\s*)*([a-zA-Z0-9_.* -]+?)\s+(?:left the game|离开了游戏|lost connection)/i);
                     if (leave) {
                         const playerName = sanitizePlayerName(leave[1]);
                         if (playerName) {

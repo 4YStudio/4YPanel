@@ -441,6 +441,28 @@ export default {
                                     </div>
 
                                     <div class="mt-3">
+                                        <h6 class="fw-bold mb-0 d-flex align-items-center gap-2" style="font-size: 0.85rem;">
+                                            <i class="fa-solid fa-terminal" style="color: #8b5cf6;"></i>
+                                            {{ $t('scrolls.console_section') }}
+                                        </h6>
+                                        <p class="text-muted mb-2 mt-1" style="font-size: 0.75rem; line-height: 1.6;">
+                                            {{ $t('scrolls.console_section_desc') }}
+                                        </p>
+                                        <div class="scroll-sys-options">
+                                            <label class="scroll-sys-option scroll-sys-toggle" :class="{'is-active': sysSettings.hideCommandOutput}">
+                                                <span class="scroll-sys-option-icon"><i class="fa-solid fa-eye-slash"></i></span>
+                                                <span class="flex-grow-1">
+                                                    <span class="scroll-sys-option-title">{{ $t('scrolls.hide_command_output') }}</span>
+                                                    <span class="scroll-sys-option-desc d-block">{{ $t('scrolls.hide_command_output_desc') }}</span>
+                                                </span>
+                                                <span class="form-check form-switch m-0 scroll-sys-switch">
+                                                    <input class="form-check-input cursor-pointer" type="checkbox" v-model="sysSettings.hideCommandOutput">
+                                                </span>
+                                            </label>
+                                        </div>
+                                    </div>
+
+                                    <div class="mt-3">
                                         <div class="text-muted mb-2 fw-semibold" style="font-size: 0.7rem; letter-spacing: 0.02em;">
                                             <i class="fa-solid fa-gauge-high me-1"></i>{{ $t('scrolls.sys_runtime_title') }}
                                         </div>
@@ -569,7 +591,7 @@ export default {
         const showSysSettings = ref(false);
         const sysLoading = ref(false);
         const savingSettings = ref(false);
-        const sysSettings = reactive({ commandFeedback: 'auto' });
+        const sysSettings = reactive({ commandFeedback: 'auto', hideCommandOutput: false });
         const sysRuntime = reactive({
             serverRunning: false,
             serverStatus: 'stopped',
@@ -618,8 +640,11 @@ export default {
         });
 
         const applySysPayload = (data) => {
-            if (data && data.settings && data.settings.commandFeedback) {
-                sysSettings.commandFeedback = data.settings.commandFeedback;
+            if (data && data.settings) {
+                if (data.settings.commandFeedback) {
+                    sysSettings.commandFeedback = data.settings.commandFeedback;
+                }
+                sysSettings.hideCommandOutput = !!data.settings.hideCommandOutput;
             }
             if (data && data.runtime) {
                 sysRuntime.serverRunning = !!data.runtime.serverRunning;
@@ -657,7 +682,8 @@ export default {
             savingSettings.value = true;
             try {
                 const res = await api.post('/api/scrolls/settings', {
-                    commandFeedback: sysSettings.commandFeedback
+                    commandFeedback: sysSettings.commandFeedback,
+                    hideCommandOutput: !!sysSettings.hideCommandOutput
                 });
                 applySysPayload(res.data);
                 showToast('scrolls.sys_saved', 'success');

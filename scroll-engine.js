@@ -31,6 +31,24 @@ function isPathWithin(target, parent, allowEqual = false) {
     return !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
+const DEFAULT_SCROLL_ENTRY = 'index.js';
+const SCROLL_ENTRY_RE = /\.(?:js|cjs|mjs)$/i;
+
+/**
+ * 解析卷轴入口文件的相对路径：优先使用 scroll.json 的 main 字段，缺省 index.js。
+ * 只接受卷轴目录内的脚本文件，非法值一律回退到 index.js（保持旧卷轴兼容）。
+ */
+function resolveScrollEntryRel(manifest) {
+    const raw = manifest && typeof manifest.main === 'string' ? manifest.main.trim() : '';
+    if (!raw) return DEFAULT_SCROLL_ENTRY;
+    const normalized = raw.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+    if (!normalized || normalized.includes('\0')) return DEFAULT_SCROLL_ENTRY;
+    if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) return DEFAULT_SCROLL_ENTRY;
+    if (!SCROLL_ENTRY_RE.test(normalized)) return DEFAULT_SCROLL_ENTRY;
+    if (normalized.split('/').some(seg => !seg || seg === '.' || seg === '..')) return DEFAULT_SCROLL_ENTRY;
+    return normalized;
+}
+
 function extractZipSafely(zip, destDir) {
     const base = path.resolve(destDir);
     for (const entry of zip.getEntries()) {
@@ -57,12 +75,61 @@ function extractZipSafely(zip, destDir) {
  */
 const DEFAULT_SETTINGS = {
     commandFeedback: 'auto',
+    // 是否隐藏卷轴发送到服务端的指令回显（面板控制台中的 "> [卷轴] ..." 行）
+    hideCommandOutput: false,
     // 面板是否曾主动下发过 sendCommandFeedback false（用于安全回滚，不影响管理员手动配置）
     panelSilenced: false,
     // 是否已完成「旧版本无条件静默」的一次性纠偏
     legacyHealed: false
 };
 const VALID_FEEDBACK_MODES = ['auto', 'silent', 'native'];
+
+// 卷轴后台指令产生的服务端回显特征：
+// pattern 匹配回显正文；command 限定最近确实发送过该类型指令，避免误伤玩家/系统自身消息。
+const SCROLL_COMMAND_RESPONSE_RULES = [
+    { pattern: /has the following entity data:/i, command: /\bdata\s+get\b/i },
+    { pattern: /^No entity was found\b/i, command: /\bdata\s+get\b/i },
+    { pattern: /^Found no (?:matching )?entity/i, command: /\bdata\s+get\b/i },
+    { pattern: /^That entity cannot be found/i, command: /\bdata\s+get\b/i },
+    { pattern: /^No data was found/i, command: /\bdata\s+get\b/i },
+    { pattern: /^Can't get value of .*; none is set/i, command: /\bscoreboard\s+/i },
+    { pattern: / has -?\d+ \[[A-Za-z0-9_]+\]$/i, command: /\bscoreboard\s+/i },
+    { pattern: /^Set \[[^\]]+\] for \d+ entit(?:y|ies) to -?\d+/i, command: /\bscoreboard\s+/i },
+    { pattern: /^Nothing changed\. That trigger is already enabled/i, command: /\bscoreboard\s+/i },
+    { pattern: /^Enabled trigger /i, command: /\bscoreboard\s+/i },
+    { pattern: /^Target either already has the tag or has too many tags/i, command: /(?:^|\s)tag\s+/i },
+    { pattern: /^Removed tag .* from /i, command: /(?:^|\s)tag\s+/i },
+    { pattern: /^Added tag .* to /i, command: /(?:^|\s)tag\s+/i },
+    { pattern: /^Target does not have this tag/i, command: /(?:^|\s)tag\s+/i },
+    { pattern: /^Team prefix set to /i, command: /(?:^|\s)team\s+/i },
+    { pattern: /^Nothing changed\. That team already has that color/i, command: /(?:^|\s)team\s+/i },
+    { pattern: /^A team already exists by that name/i, command: /(?:^|\s)team\s+/i },
+    { pattern: /^Team /i, command: /(?:^|\s)team\s+/i },
+    { pattern: /^An objective already exists by that name/i, command: /\bscoreboard\s+objectives?\b/i },
+    { pattern: /^Objective /i, command: /\bscoreboard\s+objectives?\b/i },
+    { pattern: /^No items were found on player /i, command: /\bclear\s+/i },
+    { pattern: /^Found \d+ matching item\(s\) on player /i, command: /\bclear\s+/i },
+    { pattern: /^Removed \d+ item\(s\) from player /i, command: /\bclear\s+/i },
+    { pattern: /^Gave \d+ \[.*\] to /i, command: /\bgive\s+/i },
+    { pattern: /^Could not give /i, command: /\bgive\s+/i },
+    { pattern: /^Saving the game \(this may take a moment!\)/i, command: /\bsave-all\b/i },
+    { pattern: /^Saved the game$/i, command: /\bsave-all\b/i },
+    { pattern: /^Game rule .* (?:is already set to|has been updated to|is set to|was set to)/i, command: /\bgamerule\s+/i },
+    { pattern: /^Showing new (?:actionbar )?title for /i, command: /\btitle\s+/i },
+    { pattern: /^The sound is too far away to be heard/i, command: /\bplaysound\b/i },
+    { pattern: /^Played sound /i, command: /\bplaysound\b/i },
+    { pattern: /^There are \d+ .*players online/i, command: /\blist\b/i },
+    { pattern: /^There are \d+ of a max of \d+ players online/i, command: /\blist\b/i },
+    { pattern: /<--\[HERE\]$/i, command: null },
+    { pattern: /^Unknown or incomplete command/i, command: null },
+    { pattern: /^Incorrect argument for command/i, command: null },
+    { pattern: /^Found no player/i, command: null },
+    { pattern: /^No player was found/i, command: null },
+    { pattern: /^That player cannot be found/i, command: null },
+    { pattern: /^Player not found/i, command: null },
+    { pattern: /^Teleported .* to /i, command: null }
+];
+const SCROLL_RECENT_COMMAND_WINDOW_MS = 10000;
 
 class ScrollEngine {
     constructor(options = {}) {
@@ -91,6 +158,10 @@ class ScrollEngine {
          * }
          */
         this.instanceHolders = new Map();
+        // 实例卷轴设置缓存（按 settings.json 的 mtime/size 失效，避免每条指令都读盘）
+        this._settingsCache = new Map();
+        // 最近发送的卷轴后台指令（用于识别并隐藏对应的服务端控制台回显）
+        this._recentCommands = new Map();
     }
 
     /**
@@ -132,9 +203,20 @@ class ScrollEngine {
     getInstanceSettings(instanceId) {
         const iid = instanceId || this.getActiveInstanceId() || 'default';
         const file = this.getInstanceSettingsFile(iid);
+        let stat = null;
+        try {
+            if (fs.existsSync(file)) stat = fs.statSync(file);
+        } catch (_) {
+            stat = null;
+        }
+        const cacheKey = `${stat ? stat.mtimeMs : 0}:${stat ? stat.size : 0}`;
+        const cached = this._settingsCache.get(iid);
+        if (cached && cached.key === cacheKey) {
+            return { ...cached.settings };
+        }
         let stored = {};
         try {
-            if (fs.existsSync(file)) {
+            if (stat) {
                 const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
                 if (parsed && typeof parsed === 'object') stored = parsed;
             }
@@ -145,6 +227,10 @@ class ScrollEngine {
         if (!VALID_FEEDBACK_MODES.includes(merged.commandFeedback)) {
             merged.commandFeedback = DEFAULT_SETTINGS.commandFeedback;
         }
+        merged.hideCommandOutput = !!merged.hideCommandOutput;
+        merged.panelSilenced = !!merged.panelSilenced;
+        merged.legacyHealed = !!merged.legacyHealed;
+        this._settingsCache.set(iid, { key: cacheKey, settings: { ...merged } });
         return merged;
     }
 
@@ -159,6 +245,9 @@ class ScrollEngine {
             if (patch.commandFeedback !== undefined && VALID_FEEDBACK_MODES.includes(patch.commandFeedback)) {
                 settings.commandFeedback = patch.commandFeedback;
             }
+            if (patch.hideCommandOutput !== undefined) {
+                settings.hideCommandOutput = !!patch.hideCommandOutput;
+            }
         }
 
         const file = this.getInstanceSettingsFile(iid);
@@ -168,6 +257,7 @@ class ScrollEngine {
         } catch (e) {
             console.error(`[ScrollEngine:${iid}] 保存卷轴设置失败:`, e.message);
         }
+        this._settingsCache.delete(iid);
         return settings;
     }
 
@@ -193,6 +283,7 @@ class ScrollEngine {
         } catch (e) {
             console.error(`[ScrollEngine:${iid}] 写入卷轴运行标记失败:`, e.message);
         }
+        this._settingsCache.delete(iid);
         return settings;
     }
 
@@ -513,9 +604,14 @@ class ScrollEngine {
         if (!manifest) return null;
         this.applyConfigDefaults(manifest);
 
-        const entryPath = path.join(holder.scrollsDir, scrollId, 'index.js');
+        const scrollDir = path.join(holder.scrollsDir, scrollId);
+        const entryRel = resolveScrollEntryRel(manifest);
+        const entryPath = path.resolve(scrollDir, entryRel);
+        if (!isPathWithin(entryPath, scrollDir)) {
+            throw new Error(`卷轴 ${scrollId} 入口文件路径非法: ${entryRel}`);
+        }
         if (!fs.existsSync(entryPath)) {
-            throw new Error(`卷轴 ${scrollId} 缺少入口文件 index.js`);
+            throw new Error(`卷轴 ${scrollId} 缺少入口文件 ${entryRel}`);
         }
 
         const context = this.createContext(instanceId, scrollId, manifest);
@@ -526,6 +622,7 @@ class ScrollEngine {
             active: false,
             context,
             entryPath,
+            entryRel,
             timers: new Set(),
             listeners: [],
             commands: []
@@ -1405,11 +1502,84 @@ class ScrollEngine {
             const mcVersion = this.getMcVersion(iid, state);
             const adapted = adaptCommand(command, mcVersion);
             state.process.stdin.write(adapted + '\n');
-            if (this.appendLog) this.appendLog(iid, `> [卷轴] ${adapted}\n`);
+            this.recordRecentScrollCommand(iid, adapted);
+            const settings = this.getInstanceSettings(iid);
+            if (this.appendLog && !settings.hideCommandOutput) {
+                this.appendLog(iid, `> [卷轴] ${adapted}\n`);
+            }
             return true;
         } catch (e) {
             return false;
         }
+    }
+
+    /**
+     * 记录最近一次卷轴后台指令（用于隐藏对应的服务端控制台响应）
+     */
+    recordRecentScrollCommand(instanceId, command) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const now = Date.now();
+        const list = (this._recentCommands.get(iid) || []).filter(item => now - item.at <= SCROLL_RECENT_COMMAND_WINDOW_MS);
+        list.push({ at: now, command: String(command || '') });
+        if (list.length > 50) list.splice(0, list.length - 50);
+        this._recentCommands.set(iid, list);
+    }
+
+    /**
+     * 获取最近窗口内的卷轴后台指令列表（供控制台回显过滤使用）
+     */
+    getRecentScrollCommands(instanceId) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const now = Date.now();
+        const list = this._recentCommands.get(iid);
+        if (!list || !list.length) return [];
+        const kept = list.filter(item => now - item.at <= SCROLL_RECENT_COMMAND_WINDOW_MS);
+        if (kept.length !== list.length) this._recentCommands.set(iid, kept);
+        return kept;
+    }
+
+    /**
+     * 判断指定实例最近是否有卷轴后台指令
+     */
+    hasRecentScrollCommand(instanceId) {
+        return this.getRecentScrollCommands(instanceId).length > 0;
+    }
+
+    /**
+     * 当实例开启「隐藏卷轴指令输出」时，过滤将要显示在面板控制台/日志中的行；
+     * 原始日志仍会继续分发给卷轴事件处理器，因此不会影响卷轴的数据解析与判定。
+     */
+    filterConsoleMessageForDisplay(instanceId, msg) {
+        if (!msg) return msg;
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        let settings;
+        try {
+            settings = this.getInstanceSettings(iid);
+        } catch (_) {
+            return msg;
+        }
+        if (!settings.hideCommandOutput) return msg;
+
+        const raw = String(msg);
+        const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+        const hadTrailingNewline = /\r?\n$/.test(raw);
+        const lines = raw.split(/\r?\n/);
+        if (hadTrailingNewline) lines.pop();
+        const recentCommands = this.getRecentScrollCommands(iid);
+        const kept = [];
+        for (const line of lines) {
+            const cleanLine = line
+                .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+                .replace(/(?:§|¤)[0-9a-fk-or]/gi, '');
+            if (/^\s*>\s*\[卷轴\]/.test(cleanLine)) continue;
+            if (recentCommands.length) {
+                let body = cleanLine.replace(/^.*?\]:\s*/, '').replace(/^\[Not Secure\]\s*/i, '').replace(/^System chat:\s*/i, '').trim();
+                if (body && SCROLL_COMMAND_RESPONSE_RULES.some(rule => rule.pattern.test(body) && (!rule.command || recentCommands.some(item => rule.command.test(item.command))))) continue;
+            }
+            kept.push(line);
+        }
+        if (!kept.length) return '';
+        return kept.join(eol) + (hadTrailingNewline ? eol : '');
     }
 
     /**
@@ -1443,9 +1613,13 @@ class ScrollEngine {
         for (const line of lines) {
             const body = extractBody(line);
 
-            const chatMatch = line.match(/(?:<|\[Chat\]\s*<)\s*([a-zA-Z0-9_.-]+)\s*>\s*(.*)/);
+            // 兼容队伍/称号前缀：<[猎手] Henvei> message、<[称号] [前缀] Player> message
+            const chatMatch = line.match(/(?:<|\[Chat\]\s*<)([^<>]+)>\s*(.*)/);
             if (chatMatch) {
-                const player = chatMatch[1];
+                const inner = chatMatch[1].trim();
+                const nameMatch = inner.match(/([a-zA-Z0-9_.-]{1,16})\s*$/);
+                if (!nameMatch) continue;
+                const player = nameMatch[1];
                 const message = chatMatch[2].trim();
                 if (/^!(?:help|帮助)$/i.test(message)) {
                     try { this.sendScrollHelp(instanceId, player); } catch (e) {
@@ -1465,7 +1639,8 @@ class ScrollEngine {
             }
 
             // 成就/进度广播（支持 26.x 归一化日志与中英文客户端文本）
-            const advMatch = body.match(/^([a-zA-Z0-9_.-]+)\s+(?:has made the advancement|has completed the challenge|has reached the goal|完成了进度|达成了进度|完成了挑战|达成了目标)\s*(?:\[([^\]]+)\]|(.+))?$/i);
+            const bodyNoPrefix = body.replace(/^(?:\[[^\]]+\]\s*)+/, '');
+            const advMatch = bodyNoPrefix.match(/^([a-zA-Z0-9_.-]+)\s+(?:has made the advancement|has completed the challenge|has reached the goal|完成了进度|达成了进度|完成了挑战|达成了目标)\s*(?:\[([^\]]+)\]|(.+))?$/i);
             if (advMatch) {
                 const advPlayer = advMatch[1];
                 const advName = (advMatch[2] || advMatch[3] || '').trim();
@@ -1477,12 +1652,12 @@ class ScrollEngine {
 
             let player = null;
             let deathReason = null;
-            const deathMatch = body.match(/^([a-zA-Z0-9_.-]+)\s+((?:was\s+|died\b|fell\s+|blew\s+up\b|burned\b|drowned\b|suffocated\b|starved\b|froze\b|hit\s+the\s+ground\b|experienced\s+kinetic\b|walked\s+into\b|tried\s+to\s+swim\b|discovered\s+the\s+floor\b|withered\b|succumbed\b|went\s+up\s+in\s+flames\b|went\s+off\s+with\s+a\s+bang\b|left\s+the\s+confines\b|squished\b|pricked\b|poked\b|crammed\b|roasted\b|frozen\b|speared\b|pummeled\b|squashed\b|skewered\b|obliterated\b|stung\b|struck\b|smote\b|slain\b|killed\b|crashed\b|dehydrated\b|didn't\s+want\s+to\s+live\b).*)$/i);
+            const deathMatch = bodyNoPrefix.match(/^([a-zA-Z0-9_.-]+)\s+((?:was\s+|died\b|fell\s+|blew\s+up\b|burned\b|drowned\b|suffocated\b|starved\b|froze\b|hit\s+the\s+ground\b|experienced\s+kinetic\b|walked\s+into\b|tried\s+to\s+swim\b|discovered\s+the\s+floor\b|withered\b|succumbed\b|went\s+up\s+in\s+flames\b|went\s+off\s+with\s+a\s+bang\b|left\s+the\s+confines\b|squished\b|pricked\b|poked\b|crammed\b|roasted\b|frozen\b|speared\b|pummeled\b|squashed\b|skewered\b|obliterated\b|stung\b|struck\b|smote\b|slain\b|killed\b|crashed\b|dehydrated\b|didn't\s+want\s+to\s+live\b).*)$/i);
             if (deathMatch) {
                 player = deathMatch[1];
                 deathReason = deathMatch[2].trim();
             } else {
-                const cnDeath = body.match(/^([a-zA-Z0-9_.-]+)\s+((?:被|摔死|溺死|烧死|被射杀|被炸死|在墙里窒息|从高处摔落|饿死|冻死|窒息|烧焦|烤死|挤死|刺死|蛰死|被砸死).*)$/);
+                const cnDeath = bodyNoPrefix.match(/^([a-zA-Z0-9_.-]+)\s+((?:被|摔死|溺死|烧死|被射杀|被炸死|在墙里窒息|从高处摔落|饿死|冻死|窒息|烧焦|烤死|挤死|刺死|蛰死|被砸死).*)$/);
                 if (cnDeath) {
                     player = cnDeath[1];
                     deathReason = cnDeath[2].trim();
@@ -1793,6 +1968,7 @@ class ScrollEngine {
                 configSchema: manifest.configSchema || [],
                 permissions: Array.isArray(manifest.permissions) ? manifest.permissions : [],
                 dependencies: Array.isArray(manifest.dependencies) ? manifest.dependencies : [],
+                entry: resolveScrollEntryRel(manifest),
                 dependencyWarnings: (Array.isArray(manifest.dependencies) ? manifest.dependencies : []).filter(dep => {
                     const depRec = holder.scrolls.get(dep);
                     return !depRec || !depRec.active;
@@ -1887,8 +2063,13 @@ class ScrollEngine {
             if (body.commandFeedback !== undefined && !VALID_FEEDBACK_MODES.includes(body.commandFeedback)) {
                 return res.status(400).json({ error: '不支持的指令反馈策略' });
             }
+            if (body.hideCommandOutput !== undefined && typeof body.hideCommandOutput !== 'boolean') {
+                return res.status(400).json({ error: '隐藏指令输出设置必须为布尔值' });
+            }
 
-            const settings = this.saveInstanceSettings(req.instanceId, { commandFeedback: body.commandFeedback });
+            const patch = { commandFeedback: body.commandFeedback };
+            if (body.hideCommandOutput !== undefined) patch.hideCommandOutput = body.hideCommandOutput;
+            const settings = this.saveInstanceSettings(req.instanceId, patch);
             let applied = null;
             try {
                 applied = this.applyCommandFeedback(req.instanceId);
@@ -1960,19 +2141,27 @@ class ScrollEngine {
             const id = sanitizeScrollId(req.params.id);
             if (!id) return res.status(400).json({ error: '无效的卷轴 ID' });
             const holder = this.getOrCreateHolder(req.instanceId);
-            const entryPath = path.join(holder.scrollsDir, id, 'index.js');
-            const manifestPath = path.join(holder.scrollsDir, id, 'scroll.json');
-            if (!isPathWithin(entryPath, holder.scrollsDir) || !isPathWithin(manifestPath, holder.scrollsDir)) {
+            const scrollDir = path.join(holder.scrollsDir, id);
+            const manifestPath = path.join(scrollDir, 'scroll.json');
+            if (!isPathWithin(scrollDir, holder.scrollsDir)) {
                 return res.status(400).json({ error: '无效的卷轴路径' });
             }
-            if (!fs.existsSync(entryPath)) return res.status(404).json({ error: '卷轴代码不存在' });
 
-            const code = fs.readFileSync(entryPath, 'utf8');
             let manifestStr = '{}';
+            let manifestObj = {};
             if (fs.existsSync(manifestPath)) {
                 manifestStr = fs.readFileSync(manifestPath, 'utf8');
+                try { manifestObj = JSON.parse(manifestStr) || {}; } catch (_) { manifestObj = {}; }
             }
-            res.json({ code, manifest: manifestStr });
+            const entryRel = resolveScrollEntryRel(manifestObj);
+            const entryPath = path.resolve(scrollDir, entryRel);
+            if (!isPathWithin(entryPath, scrollDir)) {
+                return res.status(400).json({ error: '无效的卷轴入口路径' });
+            }
+            if (!fs.existsSync(entryPath)) return res.status(404).json({ error: `卷轴入口文件不存在: ${entryRel}` });
+
+            const code = fs.readFileSync(entryPath, 'utf8');
+            res.json({ code, manifest: manifestStr, entry: entryRel });
         });
 
         // 5. 保存卷轴代码并热重载
@@ -1980,28 +2169,42 @@ class ScrollEngine {
             const id = sanitizeScrollId(req.params.id);
             if (!id) return res.status(400).json({ error: '无效的卷轴 ID' });
             const holder = this.getOrCreateHolder(req.instanceId);
-            const entryPath = path.join(holder.scrollsDir, id, 'index.js');
-            const manifestPath = path.join(holder.scrollsDir, id, 'scroll.json');
-            if (!isPathWithin(entryPath, holder.scrollsDir) || !isPathWithin(manifestPath, holder.scrollsDir)) {
+            const scrollDir = path.join(holder.scrollsDir, id);
+            const manifestPath = path.join(scrollDir, 'scroll.json');
+            if (!isPathWithin(scrollDir, holder.scrollsDir)) {
                 return res.status(400).json({ error: '无效的卷轴路径' });
             }
             const { code, manifestStr } = req.body;
 
-            if (typeof code === 'string') {
-                fs.writeFileSync(entryPath, code, 'utf8');
-            }
+            // 清单优先使用本次提交的内容；否则读取磁盘上的 scroll.json，以其中的 main 定位入口
+            let manifestObj = null;
             if (typeof manifestStr === 'string') {
                 try {
-                    const parsed = JSON.parse(manifestStr);
-                    fs.writeFileSync(manifestPath, JSON.stringify(parsed, null, 2), 'utf8');
+                    manifestObj = JSON.parse(manifestStr);
                 } catch (e) {
                     return res.status(400).json({ error: 'scroll.json 格式错误: ' + e.message });
                 }
+            } else if (fs.existsSync(manifestPath)) {
+                try { manifestObj = JSON.parse(fs.readFileSync(manifestPath, 'utf8')); } catch (_) { manifestObj = null; }
+            }
+
+            const entryRel = resolveScrollEntryRel(manifestObj);
+            const entryPath = path.resolve(scrollDir, entryRel);
+            if (!isPathWithin(entryPath, scrollDir)) {
+                return res.status(400).json({ error: '无效的卷轴入口路径' });
+            }
+
+            if (typeof manifestStr === 'string') {
+                fs.writeFileSync(manifestPath, JSON.stringify(manifestObj, null, 2), 'utf8');
+            }
+            if (typeof code === 'string') {
+                fs.mkdirSync(path.dirname(entryPath), { recursive: true });
+                fs.writeFileSync(entryPath, code, 'utf8');
             }
 
             try {
                 await this.loadScroll(req.instanceId, id);
-                res.json({ success: true });
+                res.json({ success: true, entry: entryRel });
             } catch (err) {
                 res.status(500).json({ error: '保存成功但载入失败: ' + err.message });
             }
@@ -2062,6 +2265,12 @@ class ScrollEngine {
                 const meta = JSON.parse(manifestEntry.getData().toString('utf8'));
                 const scrollId = sanitizeScrollId(meta.id);
                 if (!scrollId) throw new Error('scroll.json 中缺少有效的 id（不能包含路径字符或以 . 开头）');
+
+                // 入口文件校验（main 字段缺省为 index.js）
+                const entryRel = resolveScrollEntryRel(meta);
+                if (!zip.getEntry(entryRel)) {
+                    throw new Error(`无效的卷轴包：缺少入口文件 ${entryRel}`);
+                }
 
                 // 包哈希与静态风险扫描（辅助安全提示，不阻断旧版兼容卷轴）
                 let zipSha256 = '';

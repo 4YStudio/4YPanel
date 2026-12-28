@@ -26,6 +26,24 @@ const getAllOpts = (name) => {
     return out;
 };
 const manifest = JSON.parse(fs.readFileSync(path.join(scrollDir, 'scroll.json'), 'utf8'));
+
+// 入口文件：优先 scroll.json 的 main 字段（缺省 index.js），仅接受卷轴目录内的脚本
+function resolveEntryRel(meta) {
+    const raw = meta && typeof meta.main === 'string' ? meta.main.trim() : '';
+    if (!raw) return 'index.js';
+    const normalized = raw.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+    if (!normalized || !/\.(?:js|cjs|mjs)$/i.test(normalized)) return 'index.js';
+    if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) return 'index.js';
+    if (normalized.split('/').some(seg => !seg || seg === '.' || seg === '..')) return 'index.js';
+    return normalized;
+}
+const entryRel = resolveEntryRel(manifest);
+const entryPath = path.resolve(scrollDir, entryRel);
+const entryPrefix = path.resolve(scrollDir) + path.sep;
+if (!entryPath.startsWith(entryPrefix)) {
+    console.error('入口文件不在卷轴目录内: ' + entryRel);
+    process.exit(1);
+}
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'scroll-sim-'));
 const dataDir = path.join(tmpRoot, 'data');
 fs.mkdirSync(dataDir, { recursive: true });
@@ -139,9 +157,12 @@ const scroll = {
 };
 
 (async () => {
-    delete require.cache[require.resolve(path.join(scrollDir, 'index.js'))];
-    const mod = require(path.join(scrollDir, 'index.js'));
-    if (typeof mod !== 'function') throw new Error('index.js 必须导出 async function(scroll)');
+    // 清理整个卷轴目录的 require 缓存，保证 lib/ 下的子模块也能热加载
+    for (const key of Object.keys(require.cache)) {
+        if (key === entryPath || key.startsWith(entryPrefix)) delete require.cache[key];
+    }
+    const mod = require(entryPath);
+    if (typeof mod !== 'function') throw new Error(entryRel + ' 必须导出 async function(scroll)');
     const exportsObj = await mod(scroll);
     const onlineList = String(getOpt('online') || '').split(',').map(s => s.trim()).filter(Boolean);
     for (const p of onlineList) online.add(p);

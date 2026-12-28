@@ -1,7 +1,131 @@
 # 4YPanel 更新日志
 
+## [2.6.17] - 2026-12-28
+
+- **版本更新：由 `2.6.16` 提升至 `2.6.17`**
+  - 包含卷轴系统设置新增「隐藏卷轴指令输出」、任务 / 成就 / 称号判定一致性修复、周 / 赛季击杀与任务宝箱进度修复等近期更新；
+  - 构建产物名同步更新为 `4YPanel-2617-linux-x64` / `4YPanel-2617-linux-arm64`。
+
 ## [2.6.16] - 2026-12-27
 
+- **卷轴系统设置新增「隐藏卷轴指令输出」**：
+  - 卷轴管理页右上角「系统设置」新增「控制台显示 → 隐藏卷轴指令输出」开关（按实例保存到 `scrolls/settings.json` 的 `hideCommandOutput`，默认关闭）；
+  - 开启后，面板控制台与 `panel.log` 不再显示 `> [卷轴] ...` 指令回显，同时过滤服务端返回的卷轴指令输出（如 `data get` / `scoreboard players get` / `clear` / `give` / `team` / `tag` 等产生的 `System chat: ...` 回显）；玩家聊天、进服/退服、死亡、 Advancement 等系统消息仍正常保留；
+  - 过滤仅作用于控制台展示层，原始日志仍会继续分发给卷轴与插件事件处理器，不影响任务、击杀、位置、成就等数据解析；
+  - 保存后立即生效，无需重启 MC 服务器；卷轴系统设置接口 `POST /api/scrolls/settings` 增加布尔字段 `hideCommandOutput` 校验。
+
+- **巡检并修复任务 / 成就 / 称号判定的一批不一致问题（不升版本号）**：
+  - 集市出售获得的绿宝石未计入累计 `emeralds_earned`：`handleShopSell` 直接 `give` 绿宝石但未累加，导致「小有积蓄 / 腰缠万贯 / 小富翁 / 大富翁」等绿宝石成就与称号进度缺失；现在出售成功时按 `CURRENCY_ITEM` 同步累加；
+  - 成就 / 称号查看不刷新原版统计：`!achievements`、`!titles`、`!stats`、`!milestones`、`!top` 之前只读统计文件，未先 `/save-all`，合成/钓鱼/交易/拾取/累计统计等可能滞后；现已统一先 `flushStatsForQuests()` 再同步；
+  - 称号解锁时机滞后：称号原本只靠 60 秒定时器检查，进服/完成任务/购买后不会立刻解锁；现已在进服 afterJoin 与 20 秒循环中紧接成就检查执行 `unlockTitles`；
+  - 周 / 赛季基线修正：除击杀基线外，周/赛季重置或旧基线异常时使用「当前累计 − 今日击杀」作为击杀基线，并把今日击杀计入新周期；`mined` 进度与基线改用 `max(档案挖掘, 统计文件挖掘)`，避免统计文件短暂滞后导致被少算或跨日基线偏移；
+  - 任务宝箱：打开 / 领取前同步每日与每周任务状态，避免刚完成周任务时宝箱进度仍显示旧值；
+  - 其它：`showStats` / `showProfile`（查自己时）补做成就检查；`showTop` 补做统计刷新。
+
+- **修复每日击杀已更新但周/赛季击杀不增长（不升版本号）**：
+  - 根因：旧版击杀锚点把历史击杀重复计入（`totalBase + score`），导致共享档案 `week_base_kills` 被写成虚高的 694；修复锚点后实时总击杀回落到 687，但周基线仍停留在 694，`max(0, 687 - 694) = 0`，所以每日任务正常显示 3 杀、周击杀却一直是 0；同时 `liveMobKills` 只增不减，导致修正后的总击杀无法向下同步，档案 `kills` 一直停在旧值 701；
+  - 修复：`refreshPlayerKills` 以锚点计算结果为准（允许向下修正）；`syncPlayerStats` 同步 `profile.kills` 时支持向下修正到权威值；`ensurePeriodBaselines` 发现 `week_base_kills` / `season_base_kills` 大于当前累计击杀时，按「当前累计 − 今日已完成击杀」重建基线，使今日击杀计入本周/本赛季；后续新击杀周/赛季会正常累加；
+  - 本地 mock 复现（基线 694、档案 701、实时 687、今日 3 杀）：周击杀恢复为 3、赛季击杀 104，+1 击杀后周 4 / 赛季 105，档案击杀落盘 687。
+
+- **扩展成就与称号系统（不升版本号）**：
+  - 成就由 12 个扩展为 **63 个**，按「探索 / 财富 / 任务与签到 / 生活技能 / 集市活动 / 成就收集」六类分组展示：新增矿工/击杀/阵亡/移动/在线时长阶梯、绿宝石积累、连续与累计签到、任务完成数、工作台合成、拾取、村民交易、钓鱼、繁殖、睡觉，以及集市购买、每日委托、盲盒、任务宝箱、回归礼包和成就收集数量等成就；
+  - 称号由 6 个扩展为 **24 个**：保留原有 6 个，新增工匠、钓客、商贾、牧场主、拾荒者、收藏家、签到王、任务家、集市通、悬赏人、开箱师、宝箱迷、探险家、传奇、矿王、猎人王、大富翁、故友；称号解锁支持 `achievements_count` 等派生字段；
+  - 新增累计统计字段写入共享档案：`crafted_total`、`pickedup_total`、`traded_total`、`fish_total`、`bred_total`、`slept_total`（由原版统计文件同步）以及 `shop_buy_total_alltime`、`shop_sell_total_alltime`、`blindbox_total_alltime`、`bounty_total_alltime`、`chest_total_alltime`（由对应操作累加）；此前存在但未用于成就的 `signin_total`、`comebacks_total` 也纳入成就/称号判定；
+  - 成就页面改为分类总览 + 分类详情，避免 63 条成就一次性渲染超长 Dialog（总览约 5.6 KB，单分类最大约 8.4 KB）；称号按钮动作码扩展为 `110 + index` 并保留旧码 `60..65` 兼容；新增成就分类动作码 `140..145`；
+  - 成就/称号进度展示新增各字段格式化；称号解锁与进度显示统一走 `titleValue`（支持成就数量派生字段）；补充相应物品图标。
+
+- **修复每日委托按钮提交提示「委托不存在」（不升版本号）**：
+  - 根因：`!bounty` 的 Dialog 按钮动作码由 `100 + item.slot` 生成（slot 1/2/3 → 101/102/103），但 `handleUiTrigger` 用 `n - 99` 还原序号，得到 2/3/4，整体错位 1；点击按钮 1 实际提交委托 2，点击按钮 2 会查询 slot 3（不存在）直接报「委托不存在」；
+  - 修正为 `if (n >= 101 && n <= 103) handleBountySubmit(name, n - 100)`，与按钮码一一对应；聊天命令 `!bounty submit <序号>` 不受影响；
+
+- **卷轴支持 `main` 入口 + `player-growth` 拆分为多模块（不升版本号）**：
+  - 平台侧：`scroll.json` 的 `main` 字段正式生效（缺省仍为 `index.js`），`loadScroll` / `GET|POST /api/scrolls/:id/code` / `GET /api/scrolls` / 上传校验统一走 `resolveScrollEntryRel()`，只接受卷轴目录内的 `.js/.cjs/.mjs`，路径穿越、绝对路径、`..` 段一律安全回退到 `index.js`；上传阶段若清单声明的入口不在包内会直接报错，避免装上就跑不起来；
+  - 本地模拟器 `scripts/scroll-simulator.js` 同步支持 `main`，并改为清理**整个卷轴目录**的 `require` 缓存（此前只清 `index.js`，`lib/` 子模块改动不会热加载）；
+  - `player-growth` 由 4000 行单文件拆为 `index.js`（装配）+ `lib/` 八个模块：`core`（工具/Dialog 基元/配置/档案/成就）、`stats`（在线/记分板/击杀/位置采样/每日基线）、`shop`（集市/盲盒/委托）、`quests`（日周赛季任务/签到/宝箱）、`rank`（排行榜/称号）、`views`（聊天视图）、`dialog-views`（Dialog 与动作码）、`main`（事件/定时/命令注册/生命周期）；
+  - 装配方式为工厂函数 + 共享 `ctx`：模块按固定顺序 `require`，前序模块通过 `Object.assign(ctx, {...})` 导出，后序模块在文件顶部用 `ctx.X` 解构；`dirty` / `teamsReady` 这类可变标记改由 `markDirty()` / `resetTeamsReady()` setter 驱动，避免跨模块直接赋值失效；
+  - 拆分后行为完全等价：`!stats` / `!quests` / `!shop` / `!titles` / `!top` / Dialog 全部本地验证通过，`player-growth.zip` 96.2 KB（含 `lib/` 八个文件），`docs/scrolls_shop/scrolls.json` 已重新生成。
+
+- **修复每日任务进度错判（击杀凭空完成 / 合成被交易熔炼刷满）（不升版本号）**：
+  - 击杀任务一进服即完成：根因有三处叠加——① `kill_anchors` 初始化把 `scoreBase` 写成 0，`total = totalBase + (score - 0)` 把这之前的历史分数全部重复计入（线上实时值 607+94=701，而统计文件仅 684）；② 每日基线 `quest_base_kills` 在进服瞬间用**滞后的统计文件**建立（677），而进度用 `max(统计文件, 实时锚点)`（701），差值 24 直接超过目标 15；③ 统计文件只在玩家退出或 `save-all` 时写盘，差值会随 flush 突然跳变；
+  - 现在锚点改用 `kill_anchors_v2` 键，`scoreBase` 以**当前分数**初始化，不再重复累加历史；新增 `quest_base_kill_score` 记分板基线，击杀进度直接用记分板增量（`lastKillScore`），统计文件差值仅作回退；进服基线改为 `refreshPlayerKills` 成功读取实时值后再建立（`liveKillsKnown` 守卫），未就绪时保留旧值等待重算；
+  - 新增 `QUEST_BASE_VERSION = 2`：当天基线口径不一致时就地重建（击杀取统计口径、合成取白名单口径）并作废旧口径误判出的 `quest_claimed`（已发奖励不回收，重建后进度归零不会重复发奖）；
+  - 合成任务被村民交易/熔炼刷满：26.4 中 `FurnaceResultSlot`（熔炼/烟熏/高炉/营火）与 `MerchantResultSlot`（村民交易）的 `onTake` 都会调用 `ItemStack.onCraftedBy`，`minecraft:crafted` 因此混入大量交易/冶炼产物（线上 `emerald=738`、`wheat=1044`、`arrow=1152`）；新增构建期脚本 `scripts/sync_craft_items.py` 生成 `craft-items.json`（674 项工作台合成白名单 = `crafting_*` 产物 − 熔炼/切石产物 − 村民出售物品），运行时只累计白名单内物品；任务改名为「工作台合成」，配置标题同步说明「不含熔炼/交易产物」；
+  - 附带修复面板把 `scoreboard objectives list` 输出误判成 `/list`：`There are 2 objective(s): [pg_ui], [pg_mob_kills]` 命中旧正则后**清空真实在线列表**并写入伪玩家 `pg_ui` / `pg_mob_kills`（表现为地图玩家位置、在线列表、在线时长统计异常）；正则改为必须包含 `players online` / `在线玩家`，卷轴侧再加一层目标名过滤，并在初始化时清理已生成的伪玩家档案；
+  - 本地 mock 全链路验证：旧脏数据（基线 677、ramp 锚点 `scoreBase=0`、伪档案）启动后基线迁移为 684/2、未击杀时不再完成、真实 +15 击杀后正常发放 1 绿宝石、伪档案被清除；已重新打包上传并在远程 26.4.1 安装生效（`player-growth.zip` 85.1 KB，含 `craft-items.json`）。
+
+- **修复集市购买报「无法确认背包物品数量」（不升版本号）**：
+  - 根因：`/clear <玩家> <物品> 0` 在玩家该物品数量为 0 时，26.4 返回的是 `No items were found on player <名字>`（对应语言键 `clear.failed.single`），而不是 `Found 0 matching item(s)`；旧解析只识别 `Found N matching item(s)` 与 `Removed N item(s)`，该回包被整条丢弃，等待 2.5 秒超时后统一报「无法确认背包物品数量」。今日集市「买3 林地府邸地图」需要 1×指南针，玩家没有指南针，因此每次点购买都必然失败（日志中 `Found 11 matching item(s)` 与 `No items were found` 成对出现即为此情况）；
+  - 解析补齐：新增 `No items were found on player <名字>` 分支（按 0 件结算），并统一剥离 `System chat:` 前缀、折叠空白、兼容 `[称号] 玩家名`；`Removed` 兼容 `from player` 省略写法；
+  - 回收逻辑重写：等待队列改为自增 id + 玩家名 + 类型匹配（默认只回收同类型条目，`No items were found` 才回落到最早一条），避免并发或迟到回包把另一个查询错误结算；超时从 2.5s 调到 3s，`checkShopCosts` 超时后自动重试一次，最坏 6s 内必有明确结果；
+  - 扣款加固：`consumeShopCosts` 记录已扣物品，后续材料不足时把已扣部分 `give` 退回，避免半途失败导致物品丢失；`No player was found` 也会立即结束等待；未识别的含 `item` 回包写入 `[集市] 未识别的 clear 回包: ...` 日志便于排查；
+  - 线上真实服务端验证（只发只读 `clear ... 0`，拦截 dialog/give）：`buy 3`（基岩 0 个 → 命中 `No items were found`）→ `物品不足：基岩 需要 1，现有 0`（1289ms，无超时告警）；`buy 1`（999999 绿宝石 → 命中 `Found N`）→ `物品不足：绿宝石 需要 999999，现有 22`（1285ms）；均已重新打包上传并在远程 26.4.1 生效（`player-growth.zip` 77.8 KB，index.js 230227 字节）。
+
+- **修复玩家成长中心集市 / 盲盒 Dialog 按钮点击一次后失效（不升版本号）**：
+  - 根因一：`/trigger` 是一次性目标，点击后原版会自动禁用；旧逻辑每次点击都执行 `tag remove pg_ui_open` + 分数清零却没有重新 `scoreboard players enable`，因此同一窗口内第二次点击（如「买1」→「确认购买」）会被服务端静默忽略，表现为按钮点了没反应；
+  - 根因二：盲盒动作码映射错位——集市按钮发 `91/92`（普通/超级盲盒），旧分支只判断 `90/91` 且换算成 `n-89`（得到 1/2，错位），`92` 完全没有分支，点击「超级盲盒」直接落入空分支并被移除标记，随后所有按钮失效；确认页发 `81/82`，旧分支判断 `80/81` 并按 `n===80?normal:super` 取值，确认后同样错位；
+  - 现在每次收到动作码后立即清零分数并重新 `enable`，同时保留 `pg_ui_open` 标记与 120 秒活动窗口（无操作自动清理），同一 Dialog 内可连续点击任意多个按钮；
+  - 动作码修正为 `90+slot` → 打开盲盒确认页、`80+slot` → 真正扣款开箱（slot 从 1 开始），并扩展为 `90~95` / `80~85` 范围；购买/出售确认保持 `41~45` / `51~53` 与 `21~25` / `31~33`；
+  - 盲盒拆分为独立「每日盲盒」弹窗（动作码 19），集市主界面压缩为 4 买 + 1 收商品卡片 + 盲盒/限购/成长中心按钮，避免内容过高把按钮挤出可视区域；购买/出售按钮补齐显式配色（此前传 `null` 生成无颜色 label）；
+  - 未识别的动作码统一回退到集市主界面；新增 `收到 Dialog 动作码 N（玩家）` 与 `未识别的 UI 动作码` 日志便于排查；
+  - 本地 mock 全链路验证通过：`!shop` → 41（购买确认）→ 21（扣款并发货）→ 51（出售确认）→ 31（收购）→ 19（盲盒面板）→ 92（超级盲盒确认）→ 82（开箱发奖）→ 未知码兜底；已重新打包上传并在远程 26.4.1 安装生效（`player-growth.zip` 77.2 KB，index.js 228704 字节）。
+
+- **玩家成长中心 v1.2.0 新增签到日历 / 任务宝箱 / 每日委托（不升版本号）**：
+  - 签到日历：记录最近 31 天签到日期，`!calendar` / 成长中心「签到日历」展示最近 7 天标记、连续天数、累计天数与月度全勤进度；本月累计签到达到 `signinMonthTargetDays`（默认 20）额外奖励 `signinMonthBonusAmount`（默认 5）个绿宝石，每 7 天连续奖励另附面包 ×8。
+  - 任务宝箱：完成每日任务达 `questDailyChestNeed`（默认 3）开启每日宝箱 +3 绿宝石，每周任务达 `questWeeklyChestNeed`（默认 3）开启每周宝箱 +5 绿宝石；`!chest` 查看进度、`!chest claim` 或 Dialog「开启宝箱」领取。
+  - 每日委托（悬赏板）：每日全服同款 `bountySlots`（默认 2）个收购委托，从腐肉/骨头/蛛丝/火药/蛛眼/黏液球/小麦/皮革/羽毛/煤炭/铜锭/铁锭/末影珍珠/烈焰棒中按日期种子抽取；`!bounty` 查看、`!bounty submit <序号>` 或 Dialog 按钮提交，真实扣除背包物品后发放绿宝石，每日提交上限 `bountyDailyLimit`（默认 2）次，同一委托每日限交 1 次。
+  - 成长中心 Dialog / 聊天总览新增「签到日历」「任务宝箱」「每日委托」卡片与入口；新增 11 项配置（configSchema 共 85 项）。
+- **玩家成长中心 v1.2.0 集市新增每日盲盒（不升版本号）**：
+  - 普通盲盒：32 个绿宝石，奖励池包含铁锭×64、金锭×32、红石×48、青金石×32、钻石×8、熟牛排×32、金苹果×8、面包×32、随机附魔书；
+  - 超级盲盒：64 个绿宝石，奖励池包含钻石×24、下界合金碎片×8、远古残骸×4、高级随机附魔书、随机附魔钻石装备、金苹果×16、附魔金苹果×2、不死图腾×1、下界之星×1、钻石块×4、金块×16；
+  - 每日限购默认 1 个（普通/超级二选一，可配置 `blindBoxDailyLimit`），需真实扣除绿宝石后发放，奖励通过 26.4 组件语法发放附魔书/附魔装备；
+  - 集市 Dialog 新增两个盲盒卡片与购买按钮，点击后进入确认窗口；`!shop blindbox normal|super` 可直接购买；盲盒开启结果以 Dialog 卡片展示；另新增 `blindBoxEnabled` 配置。
+- **玩家成长中心每日任务统计刷新优化**：
+  - 打开 `!quests` / `!growth` 或执行 `!quests claim` 时先触发一次带节流的 `/save-all` 并等待服务器保存完成，让原版统计文件（合成/拾取/交易/钓鱼/繁殖/睡觉等）立即写入后再计算进度，避免等待 5 分钟自动保存。
+- **玩家成长中心 v1.2.0 每日任务内容扩展（不升版本号）**：
+  - 每日任务池从 4 类扩展为 **10 类**：挖掘方块、击杀生物、在线时长、移动距离、合成物品、拾取物品、村民交易、钓鱼、繁殖动物、安稳入睡；按日期确定性抽取默认 3 个（可通过 `dailyQuestCount` 配置 1~5 个）；
+  - 新增 **每日挑战**：每天额外抽取 1 个高难度挑战任务（默认普通目标的 2 倍、奖励 2 绿宝石，可配置 `dailyChallengeEnabled` / `dailyChallengeMultiplier` / `dailyChallengeReward`），优先避开当天普通任务类型，不包含睡觉类；
+  - 新增统计读取：`minecraft:crafted`、`minecraft:picked_up`、`traded_with_villager`、`fish_caught`、`animals_bred`、`sleep_in_bed`（每日基线 `quest_base_extra` 自动记录并跨日重置）；
+  - 每日任务面板（聊天与 26.4 Dialog）新增 合成台/漏斗/绿宝石/钓竿/小麦/红床/下界之星 图标卡片与挑战进度；成长中心总览与任务总览同步显示动态任务总数与挑战完成状态；
+  - 新增 14 项配置：`questCraftTarget/Reward`、`questPickupTarget/Reward`、`questTradeTarget/Reward`、`questFishTarget/Reward`、`questBreedTarget/Reward`、`dailyQuestCount`、`dailyChallengeEnabled`、`dailyChallengeMultiplier`、`dailyChallengeReward`（configSchema 共 72 项）。
+- **称号前缀兼容性巡检**：
+  - 复查所有日志解析点：聊天消息、死亡/成就广播、玩家加入/离开、`/list`、商店 `/clear` 查询/扣除、scoreboard 反馈、实体数据查询、在线玩家/挂机延迟统计；
+  - 修复 `server.js` `player-pings` 丢失连接与旧版延迟日志解析，兼容 `[称号] 玩家名` 前缀；`/list` 与 `sanitizePlayerName` 已确认可剥离前缀并保留真实玩家名；
+  - `death-coords` 与 `player-growth` 的 `has the following entity data` 采用子串匹配可兼容前缀；商店 `/clear` 与 `scoreboard` 反馈已支持 `[前缀] 玩家名`；`fast-sleep` 聊天/睡觉/成就逻辑通过 `onChat`/日志子串匹配可兼容称号前缀；`player-teleport`、`health-guardian`、`auto-saver`、`auto-announcer`、`welcome-scroll` 均依赖已修复的进出服/聊天事件，无需额外改动。
+- **修复称号前缀导致死亡坐标卷轴与进出服事件失效**：
+  - 根因：佩戴称号后日志中的玩家显示名带前缀，例如 `[猎手] Henvei was speared by Zombie`、`[猎手] Henvei joined/left the game`；ScrollEngine 死亡/成就正则与 server.js 进出服正则都以玩家名开头匹配，前缀导致事件不触发，death-coords 无法响应阵亡；
+  - 修复 `scroll-engine.js` 死亡/成就/中文死亡消息解析：匹配前剥离显示名前的 `[前缀] `；修复 `server.js` 玩家加入/离开日志解析同样支持 `[前缀] 玩家名`，恢复 onPlayerJoin / onPlayerQuit 事件（签到、回归礼包、称号重载等）；
+  - 已重新构建并上传 `4YPanel-2616-linux-x64`，重启面板后生效。
+- **新增可选深色界面背景资源包 & 资源包下载路由**：
+  - 生成兼容 26.4 的资源包 `docs/resourcepacks/4YPanel-Dark-UI.zip`（pack format 104）：覆盖 `inworld_menu_background.png` / `menu_background.png` 为深色半透明纹理（黑色 alpha 64→深蓝黑 alpha 180），显著提高 Dialog/游戏内菜单文字可读性；
+  - 面板新增公开下载路由 `GET /api/resourcepack/<文件名>`（从 `data/resourcepack/` 读取，无需登录），供 Minecraft 客户端拉取资源包；
+  - 远程 `default` 实例 `server.properties` 已配置 `resource-pack`、`resource-pack-sha1`、`resource-pack-prompt`（`require-resource-pack=false` 为可选加载）；需重启面板（启用下载路由与称号前缀修复）并重启对应 MC 实例（重新读取 server.properties）后，玩家进服会提示加载资源包。
+- **修复称号前缀导致聊天命令失效 & 兼容带前缀日志**：
+  - 根因：队伍称号前缀会写入聊天日志 `<[猎手] Henvei> !help`，旧版 ScrollEngine 聊天正则只匹配 `<Henvei>`；修复 `scroll-engine.js` 支持尖括号内任意 `[前缀]` 组合，并重新构建上传 `4YPanel-2616-linux-x64`（旧二进制备份 `.bak`），重启面板后生效；
+  - 在面板未重启前，`player-growth` 会自动检测运行中引擎的 `scroll-engine.js` 是否已支持前缀聊天；不支持时暂时停用称号队伍前缀并在玩家进服/卷轴加载时执行 `team leave`，避免重进服务器后再次导致 `!` 命令失效；面板重启更新后会自动恢复称号前缀功能；
+  - 同时让卷轴内 `/clear` 查询/扣除与 scoreboard 反馈解析兼容 `[称号] 玩家名` 输出，避免佩戴称号后商店交易或击杀查询失效。
+- **玩家成长中心 Dialog UI 交互与显示优化（不升版本号）**：
+  - 商店重做为 **物品卡片列表 + 购买/出售确认弹窗**：使用原版 `minecraft:item` body 展示商品图标（附魔书/装备带附魔组件与悬浮提示）、名称、支付、限购/限卖剩余、附魔效果说明；点击商品按钮先进入 `minecraft:confirmation` 确认界面（Yes 确认购买/出售，No 返回集市），确认后才执行扣款与发放，避免误触；交易后自动刷新集市列表；
+  - **成长中心主菜单重做**：使用 emerald / clock / book / chest 物品卡片展示累计绿宝石、签到、在线/移动/挖掘/击杀、任务进度、集市摘要；按钮按功能分色；保留所有快捷入口；
+  - **任务面板重做**：任务列表使用 时钟/镐/剑/指南针 图标 + 进度条 + 奖励/状态卡片；全部概览使用书本卡片；补齐按钮分色与领取后自动刷新任务页；
+  - **其它页面统一图形化**：`!stats`、`!milestones`、`!achievements`、`!titles`、`!top`、`!shop limit` 全部增加对应 Dialog 视图（图标卡片、进度条、称号佩戴/卸下按钮、榜单类别切换按钮、里程碑进度条等）；
+  - 新增触发动作码：购买/出售确认（41~45 / 51~53）、确认购买/出售（21~25 / 31~33）、称号佩戴（60~65）/卸下（66）、排行榜类别（70~76）、里程碑（14）等；所有 Dialog 内联 SNBT 已在远程 26.4.1 服务端解析验证通过。
+- **修复玩家成长中心 Dialog 按钮点击无反应 + 击杀实时统计修正**：
+  - 根因：Dialog 内 `suggest_command` 在非聊天界面（DialogScreen）调用 `Screen.insertText()`，原版实现为空操作，因此按钮点击无任何反应；
+  - 改为 **记分板 trigger 桥接**：Dialog 按钮使用 `run_command` 执行 `/trigger pg_ui set <动作码>`，卷轴每 500ms 轮询 `execute as @a[tag=pg_ui_open,scores={pg_ui=1..}] run scoreboard players get @s pg_ui`，读取动作码后直接调用对应卷轴逻辑（打开成长/集市/任务页、购买/出售、签到、排行、成就、称号、档案等）；显示 Dialog 时自动重置并 `scoreboard players enable`，点击后重置分数并重新启用，5 分钟无操作自动清理关闭标记；
+  - 所有购买/出售仍走既有校验与 `/clear` 扣款逻辑，不绕过限购与物品检查；
+  - 击杀实时统计修正：记分板 `minecraft.custom:minecraft.mob_kills` 分数是**目标创建后的击杀增量**而不是累计总数；改为在卷轴本地保存 `kill_anchors`（基线击杀 + 基线分数），实时击杀 = 统计文件基线 + 记分板增量，文件追上后自动重新对齐，避免重复计数或漏计；
+  - 该修正同时恢复因原版统计文件延迟未同步的历史击杀进度（如 Henvei 文件 590 + 记分板增量 18 → 实时 608）。
+- **修复玩家成长中心击杀统计延迟导致每日击杀任务不识别**：
+  - 根因：每日/每周/赛季任务的击杀进度读取 `world/players/stats/*.json`，原版只在自动保存/下线时写盘，玩家击杀后最长要等数分钟进度才更新；
+  - 新增实时击杀统计：卷轴启动/开服时创建只读记分板目标 `pg_mob_kills`（criterion `minecraft.custom:minecraft.mob_kills`），通过 `scoreboard players get <玩家> pg_mob_kills` 读取原版实时击杀总数；击杀后下一次 20 秒同步或执行 `!quests`/`!growth`/`!stats` 等命令时可立即识别，不再等待统计文件落盘；
+  - 记分板暂未生成分数时自动回退读取统计文件；实时值与文件值取较大值，兼容旧存档与中途安装；每周/赛季任务、里程碑、成就同步使用同一实时击杀数据；
+  - 卷轴仍为 v1.2.0，面板版本仍为 2.6.16。
+- **玩家成长中心 v1.2.0 新增 26.4 原生 Dialog 图形界面原型（不升版本号）**：
+  - 自动检测服务端版本（MC 1.21.6+ / 26.x），通过控制台执行 `/dialog show <玩家> <内联 SNBT Dialog>` 弹出原生图形界面；旧版本自动回退现有聊天文字交互；
+  - **`!growth` / `!成长`**：弹出成长中心主菜单 Dialog，展示在线/移动/挖掘/击杀、签到、任务进度、称号、成就、在线奖励、集市摘要，并提供每日/每周/赛季任务、签到、集市、排行、成就、称号、冒险档案快捷按钮；
+  - **`!shop` / `!集市`**：弹出今日村民集市 Dialog，每个购买/收购商品一个按钮，悬停显示附魔名称/等级/效果、支付材料、今日限购/限卖剩余次数；按钮通过 `suggest_command` 将 `!shop buy/sell <序号>` 填入聊天栏，按 Enter 执行；交易完成后自动刷新集市 Dialog 并在顶部显示结果提示；
+  - **`!quests [daily|weekly|season|all]`**：弹出任务面板 Dialog，展示各任务进度条、奖励、领取状态，提供任务页签、领取奖励、成长中心快捷按钮；
+  - 按钮点击生成的是命令建议（`suggest_command`），不直接绕过权限或绕过现有 `/clear` 校验逻辑；所有提示仍私聊；已在远程 26.4.1 服务端验证内联 SNBT Dialog 命令解析通过。
 - **玩家成长中心 v1.2.0 逻辑巡检与交互优化（不升版本号）**：
   - **任务领取逻辑修复**：`questAutoClaim=false` 时每日/每周/赛季任务原先无法领取；新增 `!quests claim [daily|weekly|season|all]` 手动领取，并让每周/赛季任务也遵守自动领取配置；修复手动领取时奖励数量显示 `undefined`、领取后新成就未提示的问题；
   - **奖励发放可靠性**：签到、每日/每周/赛季任务、在线奖励、回归礼包改为先确认 `/give` 成功再写入领取/签到状态；失败时不再误记为已领取，可安全重试；在线奖励跨日时正确清零当日计数；

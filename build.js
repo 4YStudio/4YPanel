@@ -23,8 +23,15 @@ const downloadFile = (url, dest) => {
 };
 
 async function prepareBuildDir() {
+    // 每次打包前清空上一次的临时构建目录与发布产物（保留 dist/cache 中的 Node 下载缓存）
+    console.log('Cleaning previous build outputs...');
+    for (const dir of [BUILD_DIR, OUTPUT_DIR]) {
+        if (fs.existsSync(dir)) {
+            console.log(`  Removing ${path.relative(__dirname, dir)}/`);
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    }
     console.log('Preparing clean build directory...');
-    if (fs.existsSync(BUILD_DIR)) fs.rmSync(BUILD_DIR, { recursive: true, force: true });
     fs.mkdirSync(DIST_ROOT, { recursive: true });
     fs.mkdirSync(BUILD_DIR, { recursive: true });
     fs.mkdirSync(OUTPUT_DIR, { recursive: true });

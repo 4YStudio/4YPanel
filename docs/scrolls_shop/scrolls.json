@@ -469,7 +469,7 @@
             "zh": "玩家成长中心",
             "en": "Player Growth Center"
         },
-        "version": "2.0.0",
+        "version": "2.0.2",
         "author": "4YStudio",
         "description": {
             "zh": "一个卷轴整合玩家成长体系：累计数据与里程碑、每日/每周/赛季任务（10 类每日任务池 + 每日挑战）、每日签到、在线/回归奖励、成就徽章、排行榜与称号，以及每日村民集市（每日全服同款 4 件购买 + 1 件收购，附魔效果展示、双向限购、真实背包扣款，以及普通盲盒 32 / 超级盲盒 64 绿宝石每日随机奖励，附带签到日历与月度全勤、任务宝箱、每日委托悬赏板）；支持 26.4 原生 Dialog 图形界面（旧版本或低版本自动回退聊天文本）；所有命令响应仅私聊。",
@@ -1073,8 +1073,8 @@
             "events.server.saved",
             "world.time.get"
         ],
-        "fileSize": 101993,
-        "sha256": "c717983c4afb3633e048157bd0242c76c8ab87ed29a3caea5e1496f8d7fc9bc1",
+        "fileSize": 103021,
+        "sha256": "73b9307af37d877dd4f538880ffbc887dcb7c9cba207d3ba064d28121273989d",
         "downloadUrl": "./scrolls_shop/player-growth.zip"
     },
     {

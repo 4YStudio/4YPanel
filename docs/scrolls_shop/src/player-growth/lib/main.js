@@ -28,6 +28,7 @@ module.exports = (ctx) => {
     const ensureTeams = ctx.ensureTeams;
     const getProfile = ctx.getProfile;
     const getShared = ctx.getShared;
+    const flushStatsForQuests = ctx.flushStatsForQuests;
     const handleShopCommand = ctx.handleShopCommand;
     const handleTitleSelect = ctx.handleTitleSelect;
     const isPlayerOnline = ctx.isPlayerOnline;
@@ -204,12 +205,14 @@ module.exports = (ctx) => {
     // ==================== 定时任务 ====================
     scroll.schedule(10 * 1000, () => { accumulatePlaytime(); });
 
-    scroll.schedule(5 * 1000, () => { refreshOnlineAsync().catch(() => {}); });
+    scroll.schedule(5 * 1000, () => refreshOnlineAsync().catch(() => {}));
 
-    scroll.schedule(10 * 1000, () => { queryPositions().catch(() => {}); });
+    scroll.schedule(10 * 1000, () => queryPositions().catch(() => {}));
 
     scroll.schedule(20 * 1000, async () => {
         if (!ctx.serverRunning()) return;
+        // 先触发一次带节流的保存，把原版统计文件（挖掘/合成/拾取/交易/钓鱼/繁殖/睡觉/距离）刷盘后再同步任务
+        await flushStatsForQuests().catch(() => {});
         await refreshOnlineAsync().catch(() => {});
         for (const p of refreshOnline()) {
             try {
@@ -226,11 +229,11 @@ module.exports = (ctx) => {
 
     scroll.schedule(15 * 1000, () => { saveProfiles(); });
 
-    scroll.schedule(1000, () => { pollDialogTriggers().catch(() => {}); });
+    scroll.schedule(1000, () => pollDialogTriggers().catch(() => {}));
 
-    scroll.schedule(TITLE_CHECK_MS, () => {
+    scroll.schedule(TITLE_CHECK_MS, async () => {
         if (!ctx.serverRunning()) return;
-        for (const p of refreshOnline()) unlockTitles(p, { notify: true }).catch(() => {});
+        for (const p of refreshOnline()) await unlockTitles(p, { notify: true }).catch(() => {});
     });
 
     // ==================== 命令注册 ====================
@@ -364,7 +367,7 @@ module.exports = (ctx) => {
         }
     })().catch(() => {});
 
-        scroll.logger.info(`玩家成长中心 v2.0.0 已就绪（签到日历/每日/每周/赛季任务 + 在线/回归奖励 + 成就 + 排行榜 + ${TITLES.length} 个称号 + 每日村民集市 + 盲盒 + 任务宝箱 + 每日委托）`);
+        scroll.logger.info(`玩家成长中心 v2.0.2 已就绪（签到日历/每日/每周/赛季任务 + 在线/回归奖励 + 成就 + 排行榜 + ${TITLES.length} 个称号 + 每日村民集市 + 盲盒 + 任务宝箱 + 每日委托）`);
 
     return {
         destroy: async () => {

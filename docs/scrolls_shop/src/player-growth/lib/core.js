@@ -150,9 +150,14 @@ module.exports = (ctx) => {
         if (uiObjectiveReady && !force) return true;
         if (!scroll.capabilities.has('scoreboard.write')) return false;
         if (!ctx.serverRunning()) return false;
-        uiObjectiveReady = true;
-        try { await scroll.world.scoreboard.addObjective(UI_OBJECTIVE, 'trigger'); } catch (_) {}
-        return true;
+        try {
+            await scroll.world.scoreboard.addObjective(UI_OBJECTIVE, 'trigger');
+            uiObjectiveReady = true;
+            return true;
+        } catch (_) {
+            uiObjectiveReady = false;
+            return false;
+        }
     };
 
     const dialogActiveUntil = new Map();

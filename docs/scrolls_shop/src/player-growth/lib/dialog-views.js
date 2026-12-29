@@ -255,7 +255,7 @@ module.exports = (ctx) => {
         const usedBox = Number((shared.blind_box_bought || {})[box.id]) || 0;
         const canBuy = usedTotal < BLIND_BOX_DAILY_LIMIT && usedBox < 1;
         const body = [
-            itemRow(box.icon, `§d${box.name}\\n§7价格: §e${box.cost} 个绿宝石\\n§7奖励池: §f${box.summary}\\n§7今日: ${canBuy ? '§a可购买（限购 1）' : '§c今日已购买' }`, { showTooltip: false, descWidth: 300 }),
+            itemRow(box.icon, `§d${box.name}\n§7价格: §e${box.cost} 个绿宝石\n§7奖励池: §f${box.summary}\n§7今日: ${canBuy ? '§a可购买（限购 1）' : '§c今日已购买' }`, { showTooltip: false, descWidth: 300 }),
             plainLine(canBuy ? `§8确认后将扣除 ${box.cost} 个绿宝石并随机获得奖励` : '§c该盲盒今日已购买或达到上限', 340)
         ];
         const yesCode = 80 + box.slot;

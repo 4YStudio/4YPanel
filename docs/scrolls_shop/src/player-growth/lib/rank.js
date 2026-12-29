@@ -190,15 +190,16 @@ module.exports = (ctx) => {
         if (!scroll.capabilities.has('teams.write')) return;
         if (!ctx.serverRunning()) return;
         if (teamsReady && !force) return;
-        teamsReady = true;
+        let allOk = true;
         for (const t of TITLES) {
             const team = teamName(t);
             try {
                 await scroll.world.teams.create(team);
                 await scroll.world.teams.setPrefix(team, { text: t.prefix, color: t.color });
                 await scroll.world.teams.setColor(team, t.color);
-            } catch (_) {}
+            } catch (_) { allOk = false; }
         }
+        teamsReady = allOk;
     };
 
     const unlockTitles = async (player, { notify = true, replyFn = null } = {}) => {

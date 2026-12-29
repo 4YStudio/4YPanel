@@ -57,10 +57,14 @@ module.exports = (ctx) => {
 
     const refreshOnlineAsync = async () => {
         let list = [];
+        let fetched = false;
         try {
             const players = await scroll.players.list();
             list = (players || []).map(p => (typeof p === 'string' ? p : (p && p.name) || ''));
-        } catch (_) {}
+            fetched = true;
+        } catch (_) { fetched = false; }
+        // 查询失败时保留上一次在线玩家集合，避免瞬时断线导致在线时长/任务自动发奖全部停摆
+        if (!fetched) return Array.from(onlineSet);
         const junk = new Set([UI_OBJECTIVE.toLowerCase(), KILL_OBJECTIVE.toLowerCase()]);
         const next = new Set(list.map(p => String(p || '').replace(/(?:§|¤)[0-9a-fk-or]/gi, '').trim())
             .filter(name => name && !junk.has(name.toLowerCase())));
@@ -194,9 +198,14 @@ module.exports = (ctx) => {
         if (killObjectiveReady && !force) return true;
         if (!ctx.serverRunning()) return false;
         if (!scroll.capabilities.has('scoreboard.write')) return false;
-        killObjectiveReady = true;
-        try { await scroll.world.scoreboard.addObjective(KILL_OBJECTIVE, 'minecraft.custom:minecraft.mob_kills'); } catch (_) {}
-        return true;
+        try {
+            await scroll.world.scoreboard.addObjective(KILL_OBJECTIVE, 'minecraft.custom:minecraft.mob_kills');
+            killObjectiveReady = true;
+            return true;
+        } catch (_) {
+            killObjectiveReady = false;
+            return false;
+        }
     };
 
     const pendingScoreQueries = new Map();
@@ -271,6 +280,8 @@ module.exports = (ctx) => {
         return total;
     };
 
+    const uiTriggerInFlight = new Set();
+
     const pollDialogTriggers = async () => {
         if (!ctx.serverRunning()) return;
         const now = Date.now();
@@ -292,13 +303,19 @@ module.exports = (ctx) => {
             let score = null;
             try { score = await scroll.world.scoreboard.getScore(UI_OBJECTIVE, nm); } catch (_) { score = null; }
             if (score && Number(score) > 0) {
-                try { Promise.resolve(handleUiTrigger(nm, score)).catch(() => {}); } catch (_) {}
+                const inflightKey = nm.toLowerCase();
+                if (uiTriggerInFlight.has(inflightKey)) continue;
+                uiTriggerInFlight.add(inflightKey);
+                try {
+                    Promise.resolve(handleUiTrigger(nm, score)).catch(() => {}).finally(() => uiTriggerInFlight.delete(inflightKey));
+                } catch (_) { uiTriggerInFlight.delete(inflightKey); }
             }
         }
     };
 
     const resetDialogBridge = async () => {
         dialogActiveUntil.clear();
+        uiTriggerInFlight.clear();
         if (!ctx.serverRunning()) return;
         if (!scroll.capabilities.has('scoreboard.write')) return;
         await ensureUiObjective(true).catch(() => {});
@@ -628,6 +645,12 @@ module.exports = (ctx) => {
             changed = true;
         }
         if (data.deaths > profile.deaths) { profile.deaths = data.deaths; changed = true; checkMilestones(player, 'deaths'); }
+        const statDistance = Math.max(0, Number(data.distanceMeters) || 0);
+        if (statDistance > (Number(profile.distanceMeters) || 0)) {
+            profile.distanceMeters = statDistance;
+            changed = true;
+            checkMilestones(player, 'distance');
+        }
         if (changed) {
             profile.updatedAt = Date.now();
             mirrorProfileToShared(player, profile);

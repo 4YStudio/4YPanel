@@ -27,6 +27,7 @@ module.exports = (ctx) => {
     const dateKey = ctx.dateKey;
     const dlgTrigger = ctx.dlgTrigger;
     const ensureQuestToday = ctx.ensureQuestToday;
+    const flushStatsForQuests = ctx.flushStatsForQuests;
     const getDailyChallengeForDay = ctx.getDailyChallengeForDay;
     const getDailyQuestKeys = ctx.getDailyQuestKeys;
     const getProfile = ctx.getProfile;
@@ -42,14 +43,29 @@ module.exports = (ctx) => {
     const reply = ctx.reply;
     const replyLines = ctx.replyLines;
     const saveShared = ctx.saveShared;
+    const syncPlayerStats = ctx.syncPlayerStats;
     const { scroll } = ctx;
     const seasonKey = ctx.seasonKey;
     const sendDialog = ctx.sendDialog;
     const weekKey = ctx.weekKey;
     const yesterdayKey = ctx.yesterdayKey;
 
+    // 同一玩家并发同步保护（20 秒定时器与界面打开/命令可能同时触发，避免重复判定与重复发奖）
+    const playerSyncLocks = new Map();
+    const withPlayerSyncLock = (player, task) => {
+        const key = String(player || '').toLowerCase();
+        const prev = playerSyncLocks.get(key) || Promise.resolve();
+        const next = prev.catch(() => {}).then(task);
+        const settled = next.catch(() => {});
+        playerSyncLocks.set(key, settled);
+        settled.finally(() => {
+            if (playerSyncLocks.get(key) === settled) playerSyncLocks.delete(key);
+        });
+        return next;
+    };
+
     // ==================== 每日任务同步 ====================
-    const syncQuests = async (player, { notify = true, replyFn = null, forceClaim = false } = {}) => {
+    const syncQuestsLocked = async (player, { notify = true, replyFn = null, forceClaim = false } = {}) => {
         if (!player || !scroll.playerData) return { profile: {}, progress: {}, keys: [], challenge: null, completed: [] };
         await refreshPlayerKills(player);
         const qp = ensureQuestToday(player);
@@ -76,7 +92,16 @@ module.exports = (ctx) => {
                 : Math.max(0, (Number(prof.kills) || 0) - (Number(qp.quest_base_kills) || 0));
         }
         const play = Math.max(0, Number(qp.quest_play_today_seconds) || 0);
-        const distance = Math.max(0, (Number(prof.distanceMeters) || 0) - (Number(qp.quest_base_distance) || 0));
+        // 移动距离：档案实时增量与原版统计文件取较大值，避免统计文件口径更高时基线压住进度永远为 0
+        const distanceTotal = Math.max(Number(prof.distanceMeters) || 0, Number(stats && stats.distanceMeters) || 0);
+        let baseDistance = Number(qp.quest_base_distance);
+        if (!Number.isFinite(baseDistance)) baseDistance = distanceTotal;
+        if (stats && baseDistance > distanceTotal) {
+            baseDistance = distanceTotal;
+            qp.quest_base_distance = baseDistance;
+            saveShared(player, { quest_base_distance: baseDistance });
+        }
+        const distance = Math.max(0, distanceTotal - baseDistance);
         const baseExtra = (qp.quest_base_extra && typeof qp.quest_base_extra === 'object') ? qp.quest_base_extra : {};
         const extraDelta = (field, statField) => stats
             ? Math.max(0, (Number(stats[statField]) || 0) - (Number(baseExtra[field]) || 0))
@@ -136,6 +161,7 @@ module.exports = (ctx) => {
         }
         return { profile: { ...qp, quest_claimed: claimed }, progress, keys, challenge, completed, newAchievements };
     };
+    const syncQuests = (player, options = {}) => withPlayerSyncLock(player, () => syncQuestsLocked(player, options));
 
     // 每周 / 赛季任务与进度（基于累计数据差值）
     const ensurePeriodBaselines = (player) => {
@@ -190,7 +216,7 @@ module.exports = (ctx) => {
         return { ...shared, _totals: totals };
     };
 
-    const syncPeriodicProgress = async (player, { notify = true, replyFn = null, forceClaim = false, scope = 'all' } = {}) => {
+    const syncPeriodicProgressLocked = async (player, { notify = true, replyFn = null, forceClaim = false, scope = 'all' } = {}) => {
         if (!player || !scroll.playerData) return { shared: {}, week: {}, season: {}, completed: [] };
         await refreshPlayerKills(player);
         const shared = ensurePeriodBaselines(player);
@@ -270,6 +296,7 @@ module.exports = (ctx) => {
         }
         return { shared: { ...shared, ...patch }, week, season, completed, newAchievements };
     };
+    const syncPeriodicProgress = (player, options = {}) => withPlayerSyncLock(player, () => syncPeriodicProgressLocked(player, options));
 
     // ==================== 每日签到 ====================
     const signinHistoryMarks = (shared) => {
@@ -446,6 +473,8 @@ module.exports = (ctx) => {
             await reply(player, '§7[任务宝箱] 任务宝箱当前未启用。', replyFn);
             return;
         }
+        await flushStatsForQuests();
+        syncPlayerStats(player);
         await syncQuests(player, { notify: false }).catch(() => {});
         await syncPeriodicProgress(player, { notify: false, scope: 'week' }).catch(() => {});
         const st = questChestState(player);
@@ -469,6 +498,7 @@ module.exports = (ctx) => {
         }
         if (Object.keys(patch).length) saveShared(player, patch);
         const after = questChestState(player);
+        if (gained.length) await checkAchievements(player, { notify: false });
         if (options.openDialog && DIALOG_SUPPORTED) {
             const body = [];
             if (gained.length) {
@@ -499,6 +529,8 @@ module.exports = (ctx) => {
         }
         const mode = String((args && args[0]) || '').trim().toLowerCase();
         if (/^(claim|领取|开|开启)$/.test(mode)) return claimQuestChests(player, replyFn, { openDialog: DIALOG_SUPPORTED });
+        await flushStatsForQuests();
+        syncPlayerStats(player);
         await syncQuests(player, { notify: false });
         await syncPeriodicProgress(player, { notify: false, scope: 'week' }).catch(() => {});
         const st = questChestState(player);

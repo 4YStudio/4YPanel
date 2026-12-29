@@ -368,7 +368,11 @@ module.exports = (ctx) => {
                 return false;
             }
             try {
-                await scroll.players.removeItem(player, cost.item, cost.count);
+                const removed = await scroll.players.removeItem(player, cost.item, cost.count);
+                if (removed === false) {
+                    await refundShopCosts(player, taken);
+                    return false;
+                }
             } catch (_) {
                 await refundShopCosts(player, taken);
                 return false;
@@ -612,7 +616,10 @@ module.exports = (ctx) => {
             return shopReply(player, `§c[集市] 物品不足：${missing}`, replyFn);
         }
         if (!(await consumeShopCosts(player, offer.costs))) return shopReply(player, '§c[集市] 扣除物品失败（背包物品可能已变化），请稍后重试。', replyFn);
-        if (!(await giveShopOffer(player, offer))) return shopReply(player, '§c[集市] 发放商品失败，请联系管理员。', replyFn);
+        if (!(await giveShopOffer(player, offer))) {
+            await refundShopCosts(player, offer.costs);
+            return shopReply(player, '§c[集市] 发放商品失败，已退回支付物品，请稍后重试。', replyFn);
+        }
         const patch = {
             shop_bought: { ...(shared.shop_bought || {}), [offer.id]: bought + 1 },
             shop_buy_total: buyTotal + 1,
@@ -655,7 +662,10 @@ module.exports = (ctx) => {
         if (!(await consumeShopCosts(player, offer.costs))) return shopReply(player, '§c[集市] 扣除物品失败（背包物品可能已变化），请稍后重试。', replyFn);
         let gave = false;
         try { gave = await scroll.players.give(player, offer.gives.item, payout); } catch (_) { gave = false; }
-        if (!gave) return shopReply(player, '§c[集市] 发放绿宝石失败，请联系管理员。', replyFn);
+        if (!gave) {
+            await refundShopCosts(player, offer.costs);
+            return shopReply(player, '§c[集市] 发放绿宝石失败，已退回物品，请稍后重试。', replyFn);
+        }
         if (offer.gives.item === CURRENCY_ITEM && scroll.playerData && typeof scroll.playerData.add === 'function') {
             scroll.playerData.add(player, 'emeralds_earned', payout);
         }
@@ -690,7 +700,10 @@ module.exports = (ctx) => {
         }
         if (!(await consumeShopCosts(player, costs))) return shopReply(player, '§c[集市] 扣除物品失败，请稍后重试。', replyFn);
         const loot = rollBlindBox(box, String(player).toLowerCase());
-        if (!(await giveBlindBoxLoot(player, loot))) return shopReply(player, '§c[集市] 发放盲盒奖励失败，请联系管理员。', replyFn);
+        if (!(await giveBlindBoxLoot(player, loot))) {
+            await refundShopCosts(player, costs);
+            return shopReply(player, '§c[集市] 发放盲盒奖励失败，已退回绿宝石，请稍后重试。', replyFn);
+        }
         const patch = {
             blind_box_bought: { ...(shared.blind_box_bought || {}), [box.id]: boxBought + 1 },
             blind_box_total: totalBought + 1,
@@ -701,7 +714,7 @@ module.exports = (ctx) => {
         const msg = `§a[集市] 开启「${box.name}」成功：§f${loot.label}§a（花费 ${box.cost} 个绿宝石）。今日盲盒已购 ${totalBought + 1}/${BLIND_BOX_DAILY_LIMIT} 次。`;
         if (DIALOG_SUPPORTED) {
             const body = [
-                itemRow(loot.item, `§a盲盒开启成功！\\n${box.name} 获得：§f${loot.label}`, {
+                itemRow(loot.item, `§a盲盒开启成功！\n${box.name} 获得：§f${loot.label}`, {
                     count: loot.count,
                     components: loot.enchants && loot.enchants.length ? (loot.item === 'minecraft:enchanted_book' ? { 'minecraft:stored_enchantments': Object.fromEntries(loot.enchants.map(e => [e.id, e.level])) } : { 'minecraft:enchantments': Object.fromEntries(loot.enchants.map(e => [e.id, e.level])) }) : null
                 }),
@@ -779,7 +792,10 @@ module.exports = (ctx) => {
             return reply(player, `§c[委托] 物品不足：${miss}`, replyFn);
         }
         if (!(await consumeShopCosts(player, costs))) return reply(player, '§c[委托] 扣除物品失败，请稍后再试。', replyFn);
-        if (!(await awardCurrency(player, item.reward))) return reply(player, '§c[委托] 发放奖励失败，请联系管理员。', replyFn);
+        if (!(await awardCurrency(player, item.reward))) {
+            await refundShopCosts(player, costs);
+            return reply(player, '§c[委托] 发放奖励失败，已退回提交物品，请稍后再试。', replyFn);
+        }
         done[item.id] = true;
         saveShared(player, { bounty_done: done, bounty_total: (Number(shared.bounty_total) || 0) + 1, bounty_total_alltime: (Number(shared.bounty_total_alltime) || 0) + 1 });
         await checkAchievements(player, { notify: true });

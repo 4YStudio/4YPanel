@@ -104,10 +104,11 @@
                 <p class="plugin-card-desc">${desc}</p>
                 
                 <div class="plugin-perms-tags">
-                    <span class="plugin-perm-tag" title="零侵入式原生控制台驱动"><i class="fa-solid fa-feather me-1"></i>免装Mod</span>
+                    <span class="plugin-perm-tag" title="基于 3.0 Scroll Bridge API v1 契约"><i class="fa-solid fa-plug-circle-bolt me-1"></i>Bridge v1</span>
+                    <span class="plugin-perm-tag" title="零常驻 Mod/Plugin，原版客户端即可使用"><i class="fa-solid fa-feather me-1"></i>免装Mod</span>
                     <span class="plugin-perm-tag" title="沙盒隔离，永不损坏世界存档"><i class="fa-solid fa-shield-halved me-1"></i>永不崩服</span>
+                    <span class="plugin-perm-tag" title="诚实能力感知，缺失能力自动降级"><i class="fa-solid fa-layer-group me-1"></i>能力感知</span>
                     <span class="plugin-perm-tag" title="支持在线热保存与热重载"><i class="fa-solid fa-bolt me-1"></i>热重载</span>
-                    <span class="plugin-perm-tag" title="纯净/Fabric/Forge/Paper全核心全版本通用"><i class="fa-solid fa-infinity me-1"></i>全版本</span>
                 </div>
 
                 <div class="plugin-card-footer">

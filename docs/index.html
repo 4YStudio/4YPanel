@@ -97,7 +97,7 @@
         <div class="container hero-content">
             <div class="hero-badge">
                 <i class="fa-solid fa-wand-magic-sparkles"></i>
-                <span>v2.6.0 全架构大更新 · 原生支持三大生态 · 开源免费</span>
+                <span>v3.0.0 Scroll Bridge 重大更新 · 五层兼容层 · 能力感知 · 开源免费</span>
             </div>
             <h1 class="hero-title">
                 全架构支持 · 极致轻量<br>
@@ -106,7 +106,7 @@
             <p class="hero-desc">
                 基于 Node.js 与 Vue 3 构建的现代化 Minecraft 服务端运维中枢。<br>
                 原生支持<strong>官方原版 (Vanilla)</strong>、<strong>现代插件服 (Paper / Purpur / Spigot)</strong> 与 <strong>模组服 (Fabric / Forge / NeoForge)</strong>。<br>
-                极致轻量底噪，闲置常驻内存仅约 <strong>70MB</strong>（峰值不超过 100MB，即使 512MB 微型 VPS 亦能顺畅起步）；独创<strong>零客户端模组</strong>的卷轴脚本引擎，赋予开服无限自由。
+                极致轻量底噪，闲置常驻内存仅约 <strong>70MB</strong>（峰值不超过 100MB，即使 512MB 微型 VPS 亦能顺畅起步）；3.0 全新重构的 <strong>Scroll Bridge</strong> 卷轴引擎以语义化能力 API 与五层自动适配，零客户端模组赋予开服无限自由。
             </p>
             <div class="hero-actions">
                 <a href="#quickstart" class="btn btn-primary">
@@ -235,18 +235,22 @@
                 <div class="scrolls-content">
                     <div class="scrolls-badge">
                         <i class="fa-solid fa-scroll"></i>
-                        <span>独创黑科技 · 卷轴脚本引擎 (Scrolls Engine)</span>
+                        <span>3.0 全新架构 · Scroll Bridge 卷轴兼容层</span>
                     </div>
-                    <h2 class="scrolls-title">零客户端模组 · 原版进服即玩</h2>
+                    <h2 class="scrolls-title">五层自适应兼容 · 语义化能力 API · 原版进服即玩</h2>
                     <p class="scrolls-desc">
-                        想让服务器拥有「单人快速跳过夜晚」、「连锁砍树」、「进服动态欢迎」、「死亡墓碑」等功能，却又不想强制每位玩家下载安装复杂的 Forge/Fabric 客户端？<br>
-                        <strong>卷轴系统</strong>通过纯服务端事件拦截与行为指令编排，让玩家使用官方原版纯净客户端即可畅享自动化玩法！
+                        想让服务器拥有「单人快速跳过夜晚」「玩家成长中心」「阵亡坐标私信」「自动安全存档」等玩法，却又不想强制玩家安装客户端模组，也不想被服务端版本更新打断？<br>
+                        <strong>Scroll Bridge</strong> 是卷轴与 MC 实例之间的唯一通道：自动在 <strong>MSMP → RCON → 数据包采样器 → 扩展适配器 → 内部 Legacy</strong> 五层之间降级适配，把版本语法差异封装在兼容层内部。
+                    </p>
+                    <p class="scrolls-desc">
+                        卷轴只调用统一的<strong>语义 API</strong>，并通过 <code>scroll.mc</code> 与 <code>scroll.capabilities</code> 诚实感知版本与能力；旧式直通接口全部移除，<code>scroll.json</code> 强制声明 <code>apiVersion: "1"</code> 与能力清单。搭配内置<strong>卷轴调试台</strong>与<strong>远程调试 API</strong>，开发、验证与排错全流程可视化。
                     </p>
                     <div class="scrolls-tags">
-                        <span class="scroll-tag"><i class="fa-solid fa-feather"></i> 极轻量事件驱动</span>
+                        <span class="scroll-tag"><i class="fa-solid fa-plug-circle-bolt"></i> 五层自动适配</span>
                         <span class="scroll-tag"><i class="fa-solid fa-shield-cat"></i> 原版客户端零门槛</span>
+                        <span class="scroll-tag"><i class="fa-solid fa-layer-group"></i> 能力感知与降级</span>
                         <span class="scroll-tag"><i class="fa-solid fa-shop"></i> 官方在线卷轴市场</span>
-                        <span class="scroll-tag"><i class="fa-solid fa-code"></i> 极简开放编写标准</span>
+                        <span class="scroll-tag"><i class="fa-solid fa-bug"></i> 调试台 + 远程调试</span>
                     </div>
                     <div class="scrolls-actions">
                         <a href="./scrolls-market.html" class="btn btn-scrolls">
@@ -263,14 +267,16 @@
                             <span class="demo-dot red"></span>
                             <span class="demo-dot yellow"></span>
                             <span class="demo-dot green"></span>
-                            <span class="demo-title">scroll.json & index.js</span>
+                            <span class="demo-title">scroll.json &amp; index.js · Bridge API v1</span>
                         </div>
                         <div class="demo-code">
-                            <span class="c-comment">// 独创原版无感事件拦截</span>
-                            <span class="c-keyword">onPlayerSleep</span>: (player) => {<br>
-                            &nbsp;&nbsp;<span class="c-keyword">broadcast</span>(<span class="c-string">`§6[入睡投票] §e${player} §a已躺上床铺...`</span>);<br>
-                            &nbsp;&nbsp;<span class="c-keyword">startFastForwardDay</span>({ timeout: <span class="c-number">5</span> });<br>
-                            }
+                            <span class="c-comment">// 语义 API + 能力感知，不再拼接原始命令</span>
+                            <span class="c-keyword">if</span> (!scroll.capabilities.has(<span class="c-string">'messages.title'</span>)) <span class="c-keyword">return</span>;<br>
+                            scroll.events.on(<span class="c-string">'player.join'</span>, <span class="c-keyword">async</span> (ev) =&gt; {<br>
+                            &nbsp;&nbsp;<span class="c-keyword">await</span> scroll.messages.title(ev.player.name, {<br>
+                            &nbsp;&nbsp;&nbsp;&nbsp;title: { text: <span class="c-string">'欢迎'</span>, color: <span class="c-string">'gold'</span>, bold: <span class="c-boolean">true</span> }<br>
+                            &nbsp;&nbsp;});<br>
+                            });
                         </div>
                     </div>
                 </div>
@@ -287,6 +293,13 @@
                 <p class="section-desc">从底层内存压减到直观控制台，从自动化依赖解析到无损备份恢复，提供行云流水般的开服体验</p>
             </div>
             <div class="features-grid">
+                <div class="feature-card">
+                    <div class="feature-icon" style="--accent: #a855f7;">
+                        <i class="fa-solid fa-plug-circle-bolt"></i>
+                    </div>
+                    <h3>Scroll Bridge 卷轴兼容层</h3>
+                    <p>3.0 全新卷轴架构：MSMP、RCON、数据包采样器、扩展适配器与 Legacy 五层自动降级；统一语义 API 与错误模型，强制 <code>apiVersion: "1"</code> 与能力清单；内置调试台与远程调试，旧式直通接口卷轴全面拒绝。</p>
+                </div>
                 <div class="feature-card">
                     <div class="feature-icon" style="--accent: #22c55e;">
                         <i class="fa-solid fa-microchip"></i>
@@ -444,7 +457,7 @@
                     <h3>赋予权限并运行</h3>
                     <p>在目标目录下执行启动命令，可加入 <code>--no-cluster</code> 开启极轻量单进程模式</p>
                     <div class="terminal-snippet">
-                        <span id="cmdStart">./4YPanel-265-linux-x64 start</span>
+                        <span id="cmdStart">./4YPanel-300-linux-x64 start</span>
                         <button class="copy-btn" data-copy-target="#cmdStart" title="复制代码">
                             <i class="fa-regular fa-copy"></i>
                         </button>
@@ -503,15 +516,15 @@ npm run start</code></pre>
                     </div>
                     <div class="terminal-body">
                         <pre><code id="cliOptions"><span class="c-comment"># 低配 VPS 轻量单进程启动 (立省 45MB 底噪内存)</span>
-./4YPanel-265-linux-x64 start --no-cluster
+./4YPanel-300-linux-x64 start --no-cluster
 
 <span class="c-comment"># 修改监听地址与端口</span>
-./4YPanel-265-linux-x64 host 0.0.0.0 3000
+./4YPanel-300-linux-x64 host 0.0.0.0 3000
 
 <span class="c-comment"># 重启面板 / 停止服务 / 重置 2FA 密钥</span>
-./4YPanel-265-linux-x64 restart
-./4YPanel-265-linux-x64 stop
-./4YPanel-265-linux-x64 reset</code></pre>
+./4YPanel-300-linux-x64 restart
+./4YPanel-300-linux-x64 stop
+./4YPanel-300-linux-x64 reset</code></pre>
                     </div>
                 </div>
             </div>

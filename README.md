@@ -44,7 +44,7 @@ A lightweight, modern, and high-performance Minecraft server web management pane
 | 🧱 **全架构原生支持** | 完整覆盖**官方原版 (Vanilla)**、**现代插件服 (Paper / Purpur / Spigot)** 与 **模组服 (Fabric / Forge / NeoForge)**，向导式一键安装与多架构智能自适应 |
 | 🧩 **扩展与生态管理** | 智能识别当前架构：插件服对应 `plugins/` 目录，模组服对应 `mods/` 目录；内置 `plugin.yml` 元数据解析与无损 `.jar.disabled` 启禁用 |
 | 🎮 **Modrinth 市场集成** | 全架构生态打通：模组服智能搜索安装 Mod，插件服智能搜索安装 Paper/Purpur/Spigot/Bukkit 插件，一键直装与自动分流目录 |
-| 📜 **卷轴系统 (自动化脚本)** | 全核心通用、零侵入免崩服的控制台事件驱动自动化脚本系统（进服迎宾、扫地姬、防沉迷等） |
+| 📜 **卷轴系统 (自动化脚本)** | 3.0 全新 Scroll Bridge 五层兼容层：语义 API + 能力感知 + 强制契约，全核心通用、零客户端模组、免崩服（进服迎宾、扫地姬、成长中心、阵亡坐标等 10 个官方卷轴） |
 | 📊 **实时监控** | 实时查看服务器状态、CPU/内存使用率和控制台输出 |
 | 📁 **文件管理** | 支持在线上传、下载、编辑和解压文件，内置代码编辑器与高精度折行搜索 |
 | 🔧 **侧边栏自定义** | 拖拽排序和显示/隐藏侧边栏项目，且随选中的实例架构自适应展示管理项 |
@@ -69,12 +69,14 @@ A lightweight, modern, and high-performance Minecraft server web management pane
 
 ### 📜 卷轴系统 (Scroll Automation)
 
-面板独创的 **「卷轴 (Scroll)」** 自动化脚本系统，无需在服务端安装任何 Mod 或插件，纯净服、模组服、插件服全版本通用：
+面板独创的 **「卷轴 (Scroll)」** 自动化脚本系统，3.0 版本升级为 **Scroll Bridge 兼容层架构**：无需在服务端常驻任何 Mod 或插件，玩家使用官方原版客户端即可体验，纯净服、模组服、插件服全架构通用。
 
-- **🌟 新手迎宾大标题 (`welcome-scroll`)**：玩家进服屏幕中央展示金色大标题与全服彩色欢迎公告（支持面板可视化自定义文案与颜色）
-- **🧹 智能扫地姬 (`auto-cleaner`)**：周期性自动清理地面掉落物，清理前 60s/10s 倒计时广播预警，避免误删贵重物品
-- **🛡 健康防沉迷守护 (`health-guardian`)**：统计玩家在线时长，通过 ActionBar 柔性提醒休息防沉迷
-- **🛠 卷轴工坊 & 在线开发指南**：内置可视化配置表单、在线代码编辑器、标准事件模板与详尽中文开发手册
+- **🧩 Scroll Bridge 强制兼容层**：卷轴与 MC 实例之间的唯一通道，提供 **语义 API**（玩家 / 世界 / 服务器 / 消息 / 事件 / 存储），不再暴露 `sendCommand`、`onLog` 等直通接口；自动按 **MSMP → RCON → 数据包采样器 → 扩展适配器 → 内部 Legacy** 五层降级适配
+- **🧠 能力感知与版本解耦**：卷轴通过 `scroll.mc` 感知 MC 版本/加载器，通过 `scroll.capabilities` 查询真实可用能力并自行降级；`requires / optional` 声明在加载时强校验，缺失必需能力会拒绝启用并展示原因
+- **📦 强制清单 v2**：`scroll.json` 必须声明 `apiVersion: "1"`；旧版直通接口卷轴在市场下载、后台上传、实例加载三个入口全部拒绝
+- **🛠 卷轴调试台 + 远程调试**：内置调试台可实时查看五层通道状态、能力清单、卷轴状态、事件流、API 调用与错误；面板设置 → 远程调试可跨网段直连 `emit / chat / state` 做远程实机调试
+- **🌟 官方商店 10 个卷轴**：新手迎宾 (`welcome-scroll`)、智能扫地姬 (`auto-cleaner`)、自动安全存档 (`auto-saver`)、世界安全防护 (`safe-world`)、健康防沉迷 (`health-guardian`)、玩家互助传送 (`player-teleport`)、阵亡坐标私信 (`death-coords`)、自助跳夜 (`fast-sleep`)、定时公告 (`auto-announcer`)、玩家成长中心 (`player-growth`)
+- **🧪 在线工坊 & 开发手册**：可视化配置表单、在线代码编辑器、`scroll.json` 表单校验、TypeScript 类型定义 (`types/scroll-api.d.ts`) 与完整中英文开发文档
 
 ### 📦 支持的模组与扩展集成
 
@@ -113,12 +115,12 @@ curl -fsSL https://4ystudio.github.io/4YPanel/install.sh | bash
 
 #### 方式二：手动下载预编译可执行文件（Linux）
 
-1. 从 [Releases](https://github.com/4YStudio/4YPanel/releases) 页面下载适用于您 Linux 架构的可执行文件（如 `4YPanel-265-linux-x64` 或 `4YPanel-265-linux-arm64`）
+1. 从 [Releases](https://github.com/4YStudio/4YPanel/releases) 页面下载适用于您 Linux 架构的可执行文件（如 `4YPanel-300-linux-x64` 或 `4YPanel-300-linux-arm64`）
 2. 将其放置在一个空目录中（推荐）
 3. 赋予执行权限并启动：
    ```bash
-   chmod +x 4YPanel-265-linux-x64
-   ./4YPanel-265-linux-x64 start
+   chmod +x 4YPanel-300-linux-x64
+   ./4YPanel-300-linux-x64 start
    ```
 4. 打开浏览器访问 `http://localhost:3000`
 5. 跟随设置向导安装新的 Minecraft 服务器，或指定现有的服务端 JAR 文件
@@ -161,15 +163,15 @@ npm run build
 **使用示例：**
 
 ```bash
-./4YPanel-265-linux-x64 start                      # 后台启动面板
-./4YPanel-265-linux-x64 stop                       # 停止面板
-./4YPanel-265-linux-x64 restart                    # 重启面板
-./4YPanel-265-linux-x64 host 0.0.0.0 8080          # 同时修改监听地址与端口
-./4YPanel-265-linux-x64 port 8080                  # 将端口改为 8080
-./4YPanel-265-linux-x64 reset-password             # 自动生成随机密码重置管理员
-./4YPanel-265-linux-x64 reset-password 12345678    # 将管理员密码重置为 12345678
-./4YPanel-265-linux-x64 reset-2fa                  # 重置 2FA 密钥并输出二维码
-./4YPanel-265-linux-x64 disable-2fa                # 应急彻底关闭 2FA
+./4YPanel-300-linux-x64 start                      # 后台启动面板
+./4YPanel-300-linux-x64 stop                       # 停止面板
+./4YPanel-300-linux-x64 restart                    # 重启面板
+./4YPanel-300-linux-x64 host 0.0.0.0 8080          # 同时修改监听地址与端口
+./4YPanel-300-linux-x64 port 8080                  # 将端口改为 8080
+./4YPanel-300-linux-x64 reset-password             # 自动生成随机密码重置管理员
+./4YPanel-300-linux-x64 reset-password 12345678    # 将管理员密码重置为 12345678
+./4YPanel-300-linux-x64 reset-2fa                  # 重置 2FA 密钥并输出二维码
+./4YPanel-300-linux-x64 disable-2fa                # 应急彻底关闭 2FA
 ```
 
 ### 🤝 贡献指南
@@ -214,7 +216,7 @@ Whether it's a personal server or a small community, **4YPanel** provides you wi
 | 🧱 **Universal Multi-Architecture** | Native support for **Vanilla**, **Paper / Purpur / Spigot**, and **Fabric / Forge / NeoForge** with one-click setup wizards and auto-adaptation |
 | 🧩 **Extension & Ecosystem Manager** | Architecture-aware isolation: `plugins/` for plugin servers and `mods/` for modded servers; built-in `plugin.yml` metadata parsing and non-destructive `.jar.disabled` toggle |
 | 🎮 **Modrinth Marketplace Integration** | Seamless dual ecosystem: search & install Mods for modded servers and Bukkit/Spigot/Paper plugins for plugin servers with automated target directory routing |
-| 📜 **Scroll System (Automation)** | Zero-intrusion, crash-proof console event-driven automation system for all server cores (Welcome titles, item cleaner, anti-fatigue alerts, etc.) |
+| 📜 **Scroll System (Automation)** | New 3.0 Scroll Bridge: five-layer auto fallback, semantic API + honest capabilities, mandatory manifest v1 contract, zero client mods, 10 official scrolls (welcome, growth center, death coords, etc.) |
 | 📊 **Dashboard** | Real-time server status, CPU/RAM usage, and console output |
 | 📁 **File Manager** | Web-based file management with upload, download, edit, and unzip capabilities, featuring an advanced code editor and wrap-aware text search |
 | 🔧 **Customizable Sidebar** | Drag-and-drop to reorder sidebar items, toggle visibility, and auto-adapt items based on the active server's architecture |
@@ -239,12 +241,14 @@ Whether it's a personal server or a small community, **4YPanel** provides you wi
 
 ### 📜 Scroll Automation System
 
-The exclusive **Scroll (卷轴)** automation script system requires no mods or server plugins, fully compatible across Vanilla, Fabric, Forge, NeoForge, Paper, and Purpur:
+The exclusive **Scroll (卷轴)** automation script system has been rebuilt around the **Scroll Bridge** architecture in 3.0: no persistent server mod or plugin is required, players can stay on a vanilla client, and it works across Vanilla, Fabric, Forge, NeoForge, Paper, and Purpur.
 
-- **🌟 Welcome Title (`welcome-scroll`)**: Displays customizable golden titles and server-wide announcements upon player join
-- **🧹 Auto Cleaner (`auto-cleaner`)**: Periodically cleans dropped ground items with 60s & 10s countdown broadcast warnings
-- **🛡 Health Guardian (`health-guardian`)**: Tracks player playtime and sends friendly anti-fatigue alerts via ActionBar
-- **🛠 Workshop & Dev Guide**: Built-in visual schema config, online script editor, event templates, and comprehensive documentation
+- **🧩 Mandatory Scroll Bridge**: the only channel between scrolls and the MC instance, exposing a **semantic API** (players / world / server / messages / events / storage) with no raw passthrough APIs (`sendCommand`, `onLog`, etc.); automatically falls back through **MSMP → RCON → datapack sampler → extension adapter → internal Legacy**
+- **🧠 Honest capability awareness**: `scroll.mc` reports MC version/loader and `scroll.capabilities` exposes truly available capabilities; missing capabilities are degraded by the scroll itself. `requires / optional` declarations are validated at load; missing required capabilities prevent enabling and show the reason
+- **📦 Mandatory manifest v2**: `scroll.json` must declare `apiVersion: "1"`; legacy passthrough scrolls are rejected at market download, upload, and instance load
+- **🛠 Scroll Debugger & Remote Debug**: inspect five-layer bridge status, capability matrix, scroll state, event/API flows and errors live; Panel Settings → Remote Debug exposes remote `state / emit / chat` endpoints for real-server debugging over HTTP
+- **🌟 10 official shop scrolls**: Welcome (`welcome-scroll`), Auto Cleaner (`auto-cleaner`), Auto Saver (`auto-saver`), Safe World (`safe-world`), Health Guardian (`health-guardian`), Player Teleport (`player-teleport`), Death Coordinates (`death-coords`), Fast Sleep (`fast-sleep`), Auto Announcer (`auto-announcer`), Player Growth Center (`player-growth`)
+- **🧪 Workshop & Dev Guide**: visual schema config, online editor, TypeScript definitions (`types/scroll-api.d.ts`) and full bilingual developer documentation
 
 ### 📦 Supported Integrations & Ecosystems
 
@@ -283,12 +287,12 @@ The script will automatically:
 
 #### Method 2: Manually Download Pre-built Executable (Linux)
 
-1. Download the executable for your Linux architecture from the [Releases](https://github.com/4YStudio/4YPanel/releases) page (e.g. `4YPanel-265-linux-x64` or `4YPanel-265-linux-arm64`)
+1. Download the executable for your Linux architecture from the [Releases](https://github.com/4YStudio/4YPanel/releases) page (e.g. `4YPanel-300-linux-x64` or `4YPanel-300-linux-arm64`)
 2. Place it in an empty directory (recommended)
 3. Grant execution permissions and run:
    ```bash
-   chmod +x 4YPanel-265-linux-x64
-   ./4YPanel-265-linux-x64 start
+   chmod +x 4YPanel-300-linux-x64
+   ./4YPanel-300-linux-x64 start
    ```
 4. Open your browser and visit `http://localhost:3000`
 5. Follow the setup wizard to install a Minecraft server or point it to your existing server jar
@@ -331,15 +335,15 @@ npm run build
 **Examples:**
 
 ```bash
-./4YPanel-265-linux-x64 start                      # Start panel in background
-./4YPanel-265-linux-x64 stop                       # Stop panel
-./4YPanel-265-linux-x64 restart                    # Restart panel
-./4YPanel-265-linux-x64 host 0.0.0.0 8080          # Change both listening address and port
-./4YPanel-265-linux-x64 port 8080                  # Change port to 8080
-./4YPanel-265-linux-x64 reset-password             # Reset admin password with a random secure password
-./4YPanel-265-linux-x64 reset-password 12345678    # Reset admin password to 12345678
-./4YPanel-265-linux-x64 reset-2fa                  # Reset 2FA key and print QR URI
-./4YPanel-265-linux-x64 disable-2fa                # Emergency disable 2FA
+./4YPanel-300-linux-x64 start                      # Start panel in background
+./4YPanel-300-linux-x64 stop                       # Stop panel
+./4YPanel-300-linux-x64 restart                    # Restart panel
+./4YPanel-300-linux-x64 host 0.0.0.0 8080          # Change both listening address and port
+./4YPanel-300-linux-x64 port 8080                  # Change port to 8080
+./4YPanel-300-linux-x64 reset-password             # Reset admin password with a random secure password
+./4YPanel-300-linux-x64 reset-password 12345678    # Reset admin password to 12345678
+./4YPanel-300-linux-x64 reset-2fa                  # Reset 2FA key and print QR URI
+./4YPanel-300-linux-x64 disable-2fa                # Emergency disable 2FA
 ```
 
 ### 🤝 Contributing

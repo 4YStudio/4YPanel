@@ -24,15 +24,29 @@ module.exports = async function(scroll) {
         const reason = ev.message || ev.reasonCode || '未知';
         let st = null;
         if (has('players.position')) {
+            // 先刷新在线玩家表（兼容面板本地在线表短暂滞后的情况）
+            if (has('players.list')) {
+                try { await scroll.players.list(); } catch (_) {}
+            }
             try { st = await scroll.players.get(playerName); } catch (_) { st = null; }
+            // 阵亡瞬间可能遇到采样/查询瞬时失败：短暂等待后重试一次
+            if (!st || !st.pos) {
+                try {
+                    await scroll.sleep(120);
+                    const retry = await scroll.players.get(playerName);
+                    if (retry && (retry.pos || !st)) st = retry;
+                } catch (_) {}
+            }
         }
 
         if (sendPrivateMsg) {
             await scroll.messages.send(playerName, `§4[💀 阵亡守护] §7您于 §e${deathTime} §7不幸阵亡！死因: §c${reason}§7。`);
             if (st && st.pos) {
                 const dimText = st.dimension ? ` §7· §b${DIM_LABEL[st.dimension] || st.dimension}` : '';
-                await scroll.messages.send(playerName, `§4[💀 阵亡守护] §7阵亡坐标: §aX:${formatNum(st.pos.x)} Y:${formatNum(st.pos.y)} Z:${formatNum(st.pos.z)}${dimText}§7。请尽快前往遗址拾取掉落物！`);
+                const coordLabel = st.posStale ? '最近记录坐标' : '阵亡坐标';
+                await scroll.messages.send(playerName, `§4[💀 阵亡守护] §7${coordLabel}: §aX:${formatNum(st.pos.x)} Y:${formatNum(st.pos.y)} Z:${formatNum(st.pos.z)}${dimText}§7。请尽快前往遗址拾取掉落物！`);
             } else {
+                scroll.logger.warn(`未获取到 ${playerName} 的阵亡坐标`);
                 await scroll.messages.send(playerName, '§4[💀 阵亡守护] §7提示: 可按 F3 确认回程方向，请尽快前往遗址拾取掉落物！');
             }
         }

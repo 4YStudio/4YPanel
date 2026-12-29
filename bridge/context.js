@@ -597,7 +597,7 @@ function applySemanticApi(ctx, deps) {
                 }
             }
         };
-        for (const ns of ['events', 'players', 'world', 'server', 'messages', 'commands']) {
+        for (const ns of ['events', 'players', 'world', 'server', 'messages', 'commands', 'files']) {
             wrapNamespace(ctx[ns], ns);
         }
     }

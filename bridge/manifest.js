@@ -202,6 +202,78 @@ function scanSourceCode(code, filename = '') {
 }
 
 /**
+ * 静态风险扫描（仅警告，不拒绝加载）：提示卷轴使用了未纳入调试台监控的底层能力。
+ * 与 FORBIDDEN_SCROLL_APIS 不同，这些行为仍允许运行（用于旧卷轴兼容与风险展示）。
+ */
+const RISK_RULES = [
+    { code: 'DIRECT_FS', severity: 'warn', re: /\brequire\s*\(\s*['"](?:node:)?fs(?:\/promises)?['"]\s*\)/g, message: '直接使用 Node 文件系统模块 fs，文件读写未纳入调试台文件审计；建议改用 scroll.files' },
+    { code: 'DIRECT_NET', severity: 'warn', re: /\brequire\s*\(\s*['"](?:node:)?(?:http|https|net|tls|dgram|dns)['"]\s*\)/g, message: '直接使用 Node 网络模块，网络请求未纳入调试台网络面板；建议改用 scroll.http / scroll.files' },
+    { code: 'DIRECT_PROCESS', severity: 'danger', re: /\brequire\s*\(\s*['"](?:node:)?(?:child_process|worker_threads|vm)['"]\s*\)/g, message: '高风险：直接使用进程/线程/VM 相关 Node 模块，可绕过卷轴沙盒与审计' },
+    { code: 'NATIVE_TIMER', severity: 'warn', re: /\b(?:setInterval|setTimeout)\s*\(/g, message: '直接使用原生 setInterval/setTimeout，未纳入调试台定时器管理；建议改用 scroll.schedule / scroll.scheduleOnce' },
+    { code: 'DYNAMIC_CODE', severity: 'danger', re: /\beval\s*\(|\bnew\s+Function\s*\(/g, message: '高风险：使用 eval / new Function 动态执行代码，难以审计' },
+    { code: 'GLOBAL_FETCH', severity: 'warn', re: /(^|[^\w.$])fetch\s*\(/g, message: '直接使用全局 fetch，网络请求未纳入调试台网络面板；建议改用 scroll.http / scroll.files' },
+    { code: 'PROCESS_ACCESS', severity: 'warn', re: /\bprocess\.(?:env|cwd|exit|kill)\b/g, message: '直接访问 process 环境/工作目录/退出接口，可能影响面板进程' }
+];
+
+function lineOfIndex(code, index) {
+    let line = 1;
+    for (let i = 0; i < index && i < code.length; i++) if (code.charCodeAt(i) === 10) line++;
+    return line;
+}
+
+function scanRiskWarnings(code, filename = '') {
+    const warnings = [];
+    if (typeof code !== 'string' || !code) return warnings;
+    const cleaned = stripSourceComments(code);
+    const seen = new Set();
+    for (const rule of RISK_RULES) {
+        rule.re.lastIndex = 0;
+        let m;
+        while ((m = rule.re.exec(cleaned)) !== null) {
+            const idx = m.index + (m[1] ? m[1].length : 0);
+            const line = lineOfIndex(cleaned, idx);
+            const key = `${filename}:${rule.code}:${line}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            warnings.push({
+                code: rule.code,
+                severity: rule.severity,
+                message: rule.message,
+                file: filename || null,
+                line
+            });
+            if (warnings.length >= 60) return warnings;
+        }
+    }
+    return warnings;
+}
+
+function scanRiskDirectory(dir) {
+    const warnings = [];
+    const root = path.resolve(dir);
+    const visit = (current) => {
+        let entries = [];
+        try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch (_) { return; }
+        for (const entry of entries) {
+            if (entry.name.startsWith('.')) continue;
+            if (entry.name === 'node_modules') continue;
+            const full = path.join(current, entry.name);
+            if (entry.isDirectory()) { visit(full); continue; }
+            if (!entry.isFile() || !SOURCE_EXT_RE.test(entry.name)) continue;
+            try {
+                const stat = fs.statSync(full);
+                if (stat.size > 1024 * 1024) continue;
+                const code = fs.readFileSync(full, 'utf8');
+                const rel = path.relative(root, full).replace(/\\/g, '/');
+                warnings.push(...scanRiskWarnings(code, rel));
+            } catch (_) {}
+        }
+    };
+    visit(root);
+    return warnings;
+}
+
+/**
  * 扫描一个卷轴目录中的源码文件。
  * @param {string} dir
  * @returns {Array} issues
@@ -313,6 +385,9 @@ module.exports = {
     validateScrollPackage,
     scanSourceCode,
     scanScrollDirectory,
+    scanRiskWarnings,
+    scanRiskDirectory,
+    RISK_RULES,
     describeErrors,
     normalizeCapabilityField,
     normalizeVersionRequirement,

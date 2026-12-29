@@ -229,7 +229,7 @@
             "zh": "阵亡坐标私信守护",
             "en": "Death Coordinates"
         },
-        "version": "2.0.1",
+        "version": "2.0.2",
         "author": "4YStudio",
         "description": {
             "zh": "玩家阵亡时自动查询阵亡位置与维度，通过私信发送阵亡坐标、死因和回程提示，并在 ActionBar 显示阵亡记录。",
@@ -265,10 +265,11 @@
         ],
         "optional": [
             "players.position",
-            "messages.actionbar"
+            "messages.actionbar",
+            "players.list"
         ],
-        "fileSize": 1912,
-        "sha256": "d8196422d06fb6fe1c33408bd6abab86897586ef19fae80e2d16689cc4794c14",
+        "fileSize": 2214,
+        "sha256": "8645632e21b68866efe1ae8aed0efca84ae5f3a2c8053323dc11106d49108830",
         "downloadUrl": "./scrolls_shop/death-coords.zip"
     },
     {

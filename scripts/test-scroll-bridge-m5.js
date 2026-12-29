@@ -64,7 +64,8 @@ async function waitFor(cond, timeoutMs = 2000, interval = 25) {
             { perm: 'events', re: /\b(?:scroll|ctx)\.events\.(?:on|once)\s*\(/ },
             { perm: 'command', re: /\b(?:scroll|ctx)\.(?:messages\.|commands\.register|server\.(?:save|stop|broadcast|getSetting|allowlist|operators|bans|ipBans)\.?|players\.(?:give|teleport|kick|effect|setGameMode|clearInventory|countItem|removeItem|addExperience|clearEffects|setSpawn)|world\.(?:time|weather|gamerules|setGamerule|clearItems|scoreboard|teams)\.)/ },
             { perm: 'service', re: /\b(?:scroll|ctx)\.(?:registerService|getService|hasService|listServices)\s*\(/ },
-            { perm: 'http', re: /\b(?:scroll|ctx)\.http\./ }
+            { perm: 'http', re: /\b(?:scroll|ctx)\.http\./ },
+            { perm: 'files', re: /\b(?:scroll|ctx)\.files\./ }
         ];
         const srcRoot = path.join(__dirname, '..', 'docs', 'scrolls_shop', 'src');
         for (const id of fs.readdirSync(srcRoot)) {

@@ -42,7 +42,7 @@ export type CapabilityId =
 
 export type ScrollPermission =
     | '*' | 'command' | 'events' | 'storage' | 'schedule'
-    | 'players' | 'service' | 'http';
+    | 'players' | 'service' | 'http' | 'files';
 
 export interface ScrollConfigFieldSchema {
     type?: 'text' | 'string' | 'textarea' | 'number' | 'boolean' | 'select';
@@ -89,7 +89,12 @@ export type BridgeErrorCode =
     | 'TIMEOUT'
     | 'RATE_LIMITED'
     | 'INVALID_ARGUMENT'
-    | 'INTERNAL';
+    | 'INTERNAL'
+    | 'LEGACY_SCROLL_UNSUPPORTED'
+    | 'UNSUPPORTED_API_VERSION'
+    | 'INVALID_MANIFEST'
+    | 'UNKNOWN_CAPABILITY'
+    | 'FORBIDDEN_API';
 
 export interface BridgeErrorPayload {
     ok: false;
@@ -303,6 +308,7 @@ export interface ScrollCommandContext {
     args: string[];
     argsText: string;
     message: string;
+    raw: string;
     scrollName: string;
     reply(message: string): any;
     sendMessage(message: string): any;
@@ -313,6 +319,48 @@ export interface ScrollCommandContext {
     storage: StorageAdapter;
     playerData: PlayerDataAPI;
     sharedStorage: StorageAdapter;
+    service: {
+        register<T = any>(name: string, impl: T): () => void;
+        get<T = any>(name: string): T | null;
+        has(name: string): boolean;
+        list(): string[];
+    };
+}
+
+export interface ScrollFileStat {
+    path: string;
+    size: number;
+    isFile: boolean;
+    isDirectory: boolean;
+    mtimeMs: number;
+    ctimeMs: number;
+}
+
+export interface ScrollFileEntry {
+    name: string;
+    path: string;
+    isDirectory: boolean;
+    isFile: boolean;
+    size: number;
+    mtimeMs: number | null;
+}
+
+export interface ScrollFilesApi {
+    /** Read a file from the scroll data dir (utf8 string by default; encoding:'buffer' returns Buffer) */
+    read(relative: string, options?: { encoding?: string }): Promise<string | Buffer>;
+    write(relative: string, data: string | Buffer | Uint8Array, options?: { createDirs?: boolean }): Promise<{ path: string; bytes: number }>;
+    append(relative: string, data: string | Buffer | Uint8Array): Promise<{ path: string; bytes: number }>;
+    delete(relative: string, options?: { recursive?: boolean }): Promise<boolean>;
+    exists(relative: string): Promise<boolean>;
+    stat(relative: string): Promise<ScrollFileStat | null>;
+    list(relative?: string): Promise<ScrollFileEntry[]>;
+    mkdir(relative: string): Promise<boolean>;
+    /** Read-only access to a file inside the scroll package directory */
+    readPackage(relative: string, options?: { encoding?: string }): Promise<string | Buffer>;
+    /** Read-only access to whitelisted instance files (server.properties / usercache.json / player stats) */
+    readInstance(relative: string, options?: { encoding?: string }): Promise<string | Buffer>;
+    download(url: string, relative: string, options?: { timeout?: number; headers?: Record<string, string>; maxRedirects?: number; maxBytes?: number }): Promise<{ path: string; bytes: number; status: number; headers: Record<string, any> }>;
+    upload(relative: string, url: string, options?: { method?: string; timeout?: number; headers?: Record<string, string>; maxRedirects?: number }): Promise<{ path: string; bytes: number; status: number; headers: Record<string, any> }>;
 }
 
 export interface ScrollCommandsApi {
@@ -386,6 +434,8 @@ export interface ScrollContext {
     server: ScrollServerApi;
     messages: ScrollMessagesApi;
     commands: ScrollCommandsApi;
+    /** Controlled file API (requires files permission; sandboxed to scroll data dir + read-only package/instance whitelist) */
+    files: ScrollFilesApi;
 
     /** 每个卷轴独立的数据目录：instances/<id>/scrolls/.data/<scrollId>/ */
     dataDir: string;

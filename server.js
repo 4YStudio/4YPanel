@@ -36,9 +36,9 @@ try {
 } catch (_) {}
 
 const pkgInfo = (() => {
-    try { return require('./package.json'); } catch (e) { return { version: '3.0.0' }; }
+    try { return require('./package.json'); } catch (e) { return { version: '3.1.0' }; }
 })();
-const APP_VERSION = pkgInfo.version || '3.0.0';
+const APP_VERSION = pkgInfo.version || '3.1.0';
 const STARTUP_TIME = Date.now();
 const APP_CODENAME = 'Universal Multi-Architecture Support';
 const MODRINTH_UA = `CloudSpeak/4YPanel/${APP_VERSION} (henvei@cloudspeak.com)`;

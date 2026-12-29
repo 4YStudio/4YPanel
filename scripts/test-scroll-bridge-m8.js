@@ -259,6 +259,16 @@ module.exports = async function(scroll) {
         assert.strictEqual(p.level, 12);
     });
 
+    await test('players.list resyncs stale local online table even from cached query', async () => {
+        instState.onlinePlayers.clear();
+        const list = await ctx.players.list();
+        assert.ok(list.some(p => p.name === 'Steve'));
+        assert.ok(instState.onlinePlayers.has('Steve'), 'online table should be resynced from cached list');
+        const p = await ctx.players.get('Steve');
+        assert.strictEqual(p.online, true);
+        assert.deepStrictEqual(p.pos, { x: 12.5, y: 64, z: -3.25 });
+    });
+
     await test('world.time.get falls back to RCON time query (translated for 26.x)', async () => {
         const t = await ctx.world.time.get();
         assert.strictEqual(t, 6000);
@@ -351,6 +361,28 @@ module.exports = async function(scroll) {
         assert.strictEqual(mock.commands.length, 0);
         client.close();
         await mock.close();
+    });
+
+    await test('hideCommandOutput filters stdin echo, RCON feedback and bridge command responses', async () => {
+        engine.saveInstanceSettings('test', { hideCommandOutput: true });
+        await ctx.messages.broadcast('hidden-test');
+        assert.ok(rconMock.commands.some(c => c.startsWith('tellraw @a')), 'expected RCON tellraw command');
+        const rconLine = '[21:00:00] [Server thread/INFO]: System chat: [Rcon: Gave 1 [Emerald] to Steve]';
+        const dialogLine = '[21:00:00] [Server thread/INFO]: System chat: [Rcon: Displayed dialog to Steve]';
+        const echoLine = '> [卷轴] tellraw @a {"text":"hi"}\n';
+        const chatLine = '[21:00:01] [Server thread/INFO]: [Not Secure] <[探险家] Steve> !help';
+        const deathLine = '[21:00:02] [Server thread/INFO]: System chat: Steve fell from a high place';
+        const rconFeedback = '[21:00:02] [Server thread/INFO]: System chat: [Rcon: Teleported Steve to Alex]';
+        assert.strictEqual(engine.filterConsoleMessageForDisplay('test', rconLine), '');
+        assert.strictEqual(engine.filterConsoleMessageForDisplay('test', dialogLine), '');
+        assert.strictEqual(engine.filterConsoleMessageForDisplay('test', echoLine), '');
+        assert.strictEqual(engine.filterConsoleMessageForDisplay('test', rconFeedback), '');
+        assert.strictEqual(engine.filterConsoleMessageForDisplay('test', chatLine), chatLine);
+        assert.strictEqual(engine.filterConsoleMessageForDisplay('test', deathLine), deathLine);
+        // 关闭隐藏后恢复全部展示
+        engine.saveInstanceSettings('test', { hideCommandOutput: false });
+        assert.strictEqual(engine.filterConsoleMessageForDisplay('test', rconLine), rconLine);
+        assert.strictEqual(engine.filterConsoleMessageForDisplay('test', echoLine), echoLine);
     });
 
     await test('cleanup', () => {

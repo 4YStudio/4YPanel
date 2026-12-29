@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    <link rel="stylesheet" href="css/landing.css?v=3.0.0">
+    <link rel="stylesheet" href="css/landing.css?v=3.1.0">
 </head>
     <!-- 移动端全屏半透明遮罩 -->
     <div class="nav-backdrop" id="navBackdrop"></div>
@@ -28,7 +28,7 @@
                 </div>
                 <div class="nav-brand-group">
                     <span class="nav-brand-text">4YPanel</span>
-                    <span class="nav-brand-badge">v3.0.0</span>
+                    <span class="nav-brand-badge">v3.1.0</span>
                 </div>
             </a>
             <div class="nav-links" id="navLinks">
@@ -97,7 +97,7 @@
         <div class="container hero-content">
             <div class="hero-badge">
                 <i class="fa-solid fa-wand-magic-sparkles"></i>
-                <span>v3.0.0 Scroll Bridge 重大更新 · 五层兼容层 · 能力感知 · 开源免费</span>
+                <span>v3.1.0 DevTools 卷轴调试升级 · 受控文件 API · 五层兼容层 · 开源免费</span>
             </div>
             <h1 class="hero-title">
                 全架构支持 · 极致轻量<br>
@@ -106,7 +106,7 @@
             <p class="hero-desc">
                 基于 Node.js 与 Vue 3 构建的现代化 Minecraft 服务端运维中枢。<br>
                 原生支持<strong>官方原版 (Vanilla)</strong>、<strong>现代插件服 (Paper / Purpur / Spigot)</strong> 与 <strong>模组服 (Fabric / Forge / NeoForge)</strong>。<br>
-                极致轻量底噪，闲置常驻内存仅约 <strong>70MB</strong>（峰值不超过 100MB，即使 512MB 微型 VPS 亦能顺畅起步）；3.0 全新重构的 <strong>Scroll Bridge</strong> 卷轴引擎以语义化能力 API 与五层自动适配，零客户端模组赋予开服无限自由。
+                极致轻量底噪，闲置常驻内存仅约 <strong>70MB</strong>（峰值不超过 100MB，即使 512MB 微型 VPS 亦能顺畅起步）；3.1 全新重构的 <strong>Scroll Bridge</strong> 卷轴引擎以语义化能力 API 与五层自动适配，零客户端模组赋予开服无限自由。
             </p>
             <div class="hero-actions">
                 <a href="#quickstart" class="btn btn-primary">
@@ -235,7 +235,7 @@
                 <div class="scrolls-content">
                     <div class="scrolls-badge">
                         <i class="fa-solid fa-scroll"></i>
-                        <span>3.0 全新架构 · Scroll Bridge 卷轴兼容层</span>
+                        <span>3.1 全新架构 · Scroll Bridge 卷轴兼容层</span>
                     </div>
                     <h2 class="scrolls-title">五层自适应兼容 · 语义化能力 API · 原版进服即玩</h2>
                     <p class="scrolls-desc">
@@ -243,14 +243,14 @@
                         <strong>Scroll Bridge</strong> 是卷轴与 MC 实例之间的唯一通道：自动在 <strong>MSMP → RCON → 数据包采样器 → 扩展适配器 → 内部 Legacy</strong> 五层之间降级适配，把版本语法差异封装在兼容层内部。
                     </p>
                     <p class="scrolls-desc">
-                        卷轴只调用统一的<strong>语义 API</strong>，并通过 <code>scroll.mc</code> 与 <code>scroll.capabilities</code> 诚实感知版本与能力；旧式直通接口全部移除，<code>scroll.json</code> 强制声明 <code>apiVersion: "1"</code> 与能力清单。搭配内置<strong>卷轴调试台</strong>与<strong>远程调试 API</strong>，开发、验证与排错全流程可视化。
+                        卷轴只调用统一的<strong>语义 API</strong>，并通过 <code>scroll.mc</code> 与 <code>scroll.capabilities</code> 诚实感知版本与能力；旧式直通接口全部移除，<code>scroll.json</code> 强制声明 <code>apiVersion: "1"</code> 与能力清单。搭配 <strong>DevTools 风格卷轴调试台</strong>（网络请求/定时器/文件操作/内部时间线/卷轴日志/风险扫描，全部可展开查看详情）与<strong>远程调试 API</strong>，开发、验证与排错全流程可视化。
                     </p>
                     <div class="scrolls-tags">
                         <span class="scroll-tag"><i class="fa-solid fa-plug-circle-bolt"></i> 五层自动适配</span>
                         <span class="scroll-tag"><i class="fa-solid fa-shield-cat"></i> 原版客户端零门槛</span>
                         <span class="scroll-tag"><i class="fa-solid fa-layer-group"></i> 能力感知与降级</span>
                         <span class="scroll-tag"><i class="fa-solid fa-shop"></i> 官方在线卷轴市场</span>
-                        <span class="scroll-tag"><i class="fa-solid fa-bug"></i> 调试台 + 远程调试</span>
+                        <span class="scroll-tag"><i class="fa-solid fa-bug"></i> DevTools 级监控 + 风险扫描</span>
                     </div>
                     <div class="scrolls-actions">
                         <a href="./scrolls-market.html" class="btn btn-scrolls">
@@ -298,7 +298,7 @@
                         <i class="fa-solid fa-plug-circle-bolt"></i>
                     </div>
                     <h3>Scroll Bridge 卷轴兼容层</h3>
-                    <p>3.0 全新卷轴架构：MSMP、RCON、数据包采样器、扩展适配器与 Legacy 五层自动降级；统一语义 API 与错误模型，强制 <code>apiVersion: "1"</code> 与能力清单；内置调试台与远程调试，旧式直通接口卷轴全面拒绝。</p>
+                    <p>3.1 全新卷轴架构：MSMP、RCON、数据包采样器、扩展适配器与 Legacy 五层自动降级；统一语义 API 与错误模型，强制 <code>apiVersion: "1"</code> 与能力清单；内置调试台与远程调试，旧式直通接口卷轴全面拒绝。</p>
                 </div>
                 <div class="feature-card">
                     <div class="feature-icon" style="--accent: #22c55e;">
@@ -457,7 +457,7 @@
                     <h3>赋予权限并运行</h3>
                     <p>在目标目录下执行启动命令，可加入 <code>--no-cluster</code> 开启极轻量单进程模式</p>
                     <div class="terminal-snippet">
-                        <span id="cmdStart">./4YPanel-300-linux-x64 start</span>
+                        <span id="cmdStart">./4YPanel-310-linux-x64 start</span>
                         <button class="copy-btn" data-copy-target="#cmdStart" title="复制代码">
                             <i class="fa-regular fa-copy"></i>
                         </button>
@@ -516,15 +516,15 @@ npm run start</code></pre>
                     </div>
                     <div class="terminal-body">
                         <pre><code id="cliOptions"><span class="c-comment"># 低配 VPS 轻量单进程启动 (立省 45MB 底噪内存)</span>
-./4YPanel-300-linux-x64 start --no-cluster
+./4YPanel-310-linux-x64 start --no-cluster
 
 <span class="c-comment"># 修改监听地址与端口</span>
-./4YPanel-300-linux-x64 host 0.0.0.0 3000
+./4YPanel-310-linux-x64 host 0.0.0.0 3000
 
 <span class="c-comment"># 重启面板 / 停止服务 / 重置 2FA 密钥</span>
-./4YPanel-300-linux-x64 restart
-./4YPanel-300-linux-x64 stop
-./4YPanel-300-linux-x64 reset</code></pre>
+./4YPanel-310-linux-x64 restart
+./4YPanel-310-linux-x64 stop
+./4YPanel-310-linux-x64 reset</code></pre>
                     </div>
                 </div>
             </div>
@@ -653,6 +653,6 @@ npm run start</code></pre>
         </div>
     </footer>
 
-    <script src="js/landing.js?v=3.0.0"></script>
+    <script src="js/landing.js?v=3.1.0"></script>
 </body>
 </html>

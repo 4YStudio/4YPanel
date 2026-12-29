@@ -1,5 +1,27 @@
 # 4YPanel 更新日志
 
+## [3.1.0] - 2026-12-29
+
+- **版本更新：由 `3.0.0` 提升至 `3.1.0`（小版本）**
+  - 构建产物名同步更新为 `4YPanel-310-linux-x64` / `4YPanel-310-linux-arm64`。
+
+- **卷轴内部逻辑可观测性与受控文件 API（DevTools 风格调试台升级）**：
+  - 兼容层调试遥测新增 `timers / network / files / timeline / console` 详细数据流：`scroll.schedule / scheduleOnce / scheduleCron / sleep` 记录类型、周期/Cron、活跃/运行中状态、运行/错误次数、最近耗时/错误、创建/取消时间与调用栈；`scroll.http.*` 与文件传输记录 method/URL/状态码/耗时/请求与响应字节数/请求响应头（Authorization/Cookie 等自动脱敏）/内容预览/错误/调用栈，并实时展示 pending 请求；`scroll.files.*` 记录操作/根目录/路径/字节数/耗时/错误/调用栈；存储写入与卷轴日志同样进入时间线/卷轴日志面板；
+  - 新增受控文件 API `scroll.files`（需 `files` 权限）：`read / write / append / delete / exists / stat / list / mkdir / readPackage / readInstance / download / upload`，所有路径沙盒限定在卷轴数据目录（禁止穿越），`readPackage` 只读卷轴包，`readInstance` 仅允许 `server.properties / usercache.json / 玩家统计 JSON`，`download / upload` 受 `allowedHosts` 限制并同时记录文件与网络遥测；
+  - 新增静态风险扫描（不阻止加载）：检测直接使用 Node `fs / http / net / child_process / vm`、原生 `setTimeout / setInterval`、`eval / new Function`、全局 `fetch`、`process` 等绕过兼容层审计的用法，在调试台卷轴详情中以警告/危险级别展示，并展示 `permissions` 声明；
+  - 调试台前端升级为可展开详情的 DevTools 风格：新增时间线/网络/定时器/文件/卷轴日志标签页，支持“仅选中卷轴”过滤，条目可展开查看完整 JSON 详情（请求/响应头与体、错误、调用栈、定时器创建栈等）；清空遥测会清空历史流与计数器但保留活跃定时器记录；
+  - 新增 M14 内部逻辑可观测性测试（8 项），全套测试增至 **125** 项；文档与 `types/scroll-api.d.ts` 同步补充 `scroll.files`、`files` 权限与调试台遥测字段。
+
+- **修复「隐藏卷轴指令输出」仍显示 RCON 指令反馈**：
+  - 根因：`scrollEngine.sendCommand` 记录了 stdin 指令回显，但通过 Bridge RCON/扩展通道执行的指令未记入最近卷轴指令表；同时服务端 RCON 反馈行带 `[Rcon: ...]` 前缀，原有展示过滤规则无法匹配，导致开启隐藏后 `System chat: [Rcon: Gave ...]`、`[Rcon: Displayed dialog ...]`、`[Rcon: Teleported ...]` 等仍出现在面板终端/日志；
+  - 修复：Bridge 运行时对所有执行/查询命令统一登记最近卷轴指令；展示过滤识别并整行过滤 `[Rcon: ...]` 反馈（面板 RCON 通道仅由卷轴兼容层使用），补充 Dialog/标题反馈规则；原始日志仍正常分发给卷轴事件解析，不影响玩法逻辑；
+  - 新增 M8 过滤回归测试（stdin 回显、RCON 反馈、玩家聊天与死亡日志保留、关闭隐藏后恢复展示），全套测试增至 **127** 项。
+
+- **修复阵亡坐标私信守护不显示坐标（death-coords 2.0.2）**：
+  - 根因：玩家阵亡时面板本地在线玩家表可能滞后，`players.get()` 未按在线玩家查询采样器/RCON 坐标而返回 `pos: null`，卷轴因此只发送死因与 F3 提示；
+  - 修复：`death-coords` 阵亡时先调用 `scroll.players.list()` 刷新在线表，未获取到坐标时 120ms 后重试一次，仍失败则写入警告日志；清单 `optional` 补充 `players.list`；`runtime.listPlayers()` 的 RCON 缓存分支同步在线玩家表；新增 M8 回归测试；
+  - 同步重写卷轴开发文档（`docs/scrolls-guide` 中英文全 11 章）并审计补齐 63 个能力 ID、19 个事件、全部语义 API 与调试端点；README、官网首页与卷轴市场介绍更新为 Bridge API v1 / DevTools 调试台。
+
 ## [3.0.0] - 2026-12-29
 
 - **版本更新：由 `2.6.17` 提升至 `3.0.0`（大版本）**
@@ -38,6 +60,7 @@
   - 修复：两个卷轴 `permissions` 补充 `"players"` 并升级为 `2.0.1`，重新打包 `death-coords.zip` / `auto-saver.zip` 与 `scrolls.json`；
   - 新增静态权限审计测试：扫描全部商店卷轴源码使用的权限分组，校验每个卷轴的 `manifest.permissions` 必须覆盖；`M5` 增至 10 项；
   - 线上 `default` 实例 `death-coords` 已热更新并验证：模拟 `player.death` 无权限错误，`players.get / messages.send / messages.actionbar` 均正常执行。
+
 
 ## [2.6.17] - 2026-12-28
 

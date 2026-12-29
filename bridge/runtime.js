@@ -86,6 +86,7 @@ class InstanceBridgeRuntime {
         this._settingsCache = null;
         this._settingsCacheAt = 0;
         this._extensionPlayersCache = null;
+        this._debugSeq = 0;
         this.debug = {
             startedAt: Date.now(),
             events: [],
@@ -93,7 +94,12 @@ class InstanceBridgeRuntime {
             errors: [],
             apiCalls: [],
             apiByScroll: new Map(),
-            listenerByScroll: new Map()
+            listenerByScroll: new Map(),
+            timers: new Map(),
+            network: [],
+            files: [],
+            timeline: [],
+            console: []
         };
         if (this.holder) {
             if (!this.holder.semanticEvents) this.holder.semanticEvents = new Map();
@@ -180,6 +186,322 @@ class InstanceBridgeRuntime {
         } catch (_) {}
     }
 
+    _nextDebugId(prefix) {
+        this._debugSeq = (this._debugSeq || 0) + 1;
+        return `${prefix}-${this._debugSeq}`;
+    }
+
+    _sizeOf(value) {
+        try {
+            if (value === undefined || value === null) return 0;
+            if (Buffer.isBuffer(value)) return value.length;
+            if (value instanceof ArrayBuffer) return value.byteLength;
+            if (ArrayBuffer.isView(value)) return value.byteLength;
+            if (typeof value === 'string') return Buffer.byteLength(value, 'utf8');
+            if (typeof value === 'object') return Buffer.byteLength(JSON.stringify(value), 'utf8');
+            return Buffer.byteLength(String(value), 'utf8');
+        } catch (_) { return 0; }
+    }
+
+    _previewValue(value, max = 1200) {
+        try {
+            if (value === undefined || value === null) return null;
+            if (Buffer.isBuffer(value)) return `<Buffer ${value.length} bytes>`;
+            if (value instanceof ArrayBuffer) return `<ArrayBuffer ${value.byteLength} bytes>`;
+            if (ArrayBuffer.isView(value)) return `<${value.constructor ? value.constructor.name : 'View'} ${value.byteLength} bytes>`;
+            if (typeof value === 'string') return this._truncateText(value, max);
+            if (typeof value !== 'object') return String(value);
+            const json = JSON.stringify(value, (k, v) => {
+                if (Buffer.isBuffer(v)) return `<Buffer ${v.length} bytes>`;
+                if (typeof v === 'string' && v.length > 500) return v.slice(0, 500) + '…';
+                return v;
+            });
+            return this._truncateText(json === undefined ? String(value) : json, max);
+        } catch (_) { return this._truncateText(String(value), max); }
+    }
+
+    _redactHeaders(headers) {
+        if (!headers || typeof headers !== 'object') return {};
+        const out = {};
+        const sensitive = new Set(['authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key', 'x-auth-token', 'x-remote-debug-token']);
+        for (const [k, v] of Object.entries(headers)) {
+            const key = String(k);
+            if (sensitive.has(key.toLowerCase())) { out[key] = '[REDACTED]'; continue; }
+            if (Array.isArray(v)) out[key] = v.map(x => this._truncateText(String(x), 240)).join(', ');
+            else if (v !== undefined && v !== null) out[key] = this._truncateText(String(v), 300);
+        }
+        return out;
+    }
+
+    _pushTimeline(entry) {
+        try {
+            const item = Object.assign({ at: Date.now(), ok: true }, entry || {});
+            this._debugPush(this.debug.timeline, item, 400);
+        } catch (_) {}
+    }
+
+    createTimerRecord(info = {}) {
+        try {
+            const id = this._nextDebugId('timer');
+            const rec = {
+                id,
+                scrollId: info.scrollId || null,
+                type: info.type || 'interval',
+                name: info.name || '',
+                intervalMs: info.intervalMs !== undefined ? info.intervalMs : null,
+                delayMs: info.delayMs !== undefined ? info.delayMs : null,
+                cron: info.cron || null,
+                createdAt: Date.now(),
+                nextRunAt: info.nextRunAt !== undefined ? info.nextRunAt : null,
+                lastRunAt: null,
+                lastDurationMs: null,
+                runCount: 0,
+                errorCount: 0,
+                inFlight: false,
+                active: true,
+                completedAt: null,
+                cancelledAt: null,
+                cancelReason: null,
+                lastError: null,
+                stack: this._truncateText(info.stack || '', 1000)
+            };
+            this.debug.timers.set(id, rec);
+            if (this.debug.timers.size > 160) {
+                for (const [k, v] of this.debug.timers) {
+                    if (v && !v.active) {
+                        this.debug.timers.delete(k);
+                        if (this.debug.timers.size <= 120) break;
+                    }
+                }
+            }
+            this._pushTimeline({
+                scrollId: rec.scrollId, kind: 'timer', action: 'create', ok: true,
+                summary: `${rec.type} ${rec.name || ''}`.trim(),
+                detail: { timerId: id, type: rec.type, intervalMs: rec.intervalMs, delayMs: rec.delayMs, cron: rec.cron, nextRunAt: rec.nextRunAt }
+            });
+            return id;
+        } catch (_) { return null; }
+    }
+
+    updateTimerRecord(id, patch = {}) {
+        try {
+            const rec = this.debug.timers.get(id);
+            if (!rec || !patch || typeof patch !== 'object') return;
+            Object.assign(rec, patch);
+        } catch (_) {}
+    }
+
+    recordTimerRun(id, info = {}) {
+        try {
+            const rec = this.debug.timers.get(id);
+            if (!rec) return;
+            const now = Date.now();
+            const ok = info.ok !== false;
+            rec.runCount = (rec.runCount || 0) + 1;
+            rec.lastRunAt = now;
+            rec.lastDurationMs = Math.max(0, Number(info.durationMs) || 0);
+            rec.inFlight = false;
+            if (info.nextRunAt !== undefined) rec.nextRunAt = info.nextRunAt;
+            if (!ok) {
+                rec.errorCount = (rec.errorCount || 0) + 1;
+                rec.lastError = this._truncateText(info.error || 'error', 300);
+            }
+            this._pushTimeline({
+                scrollId: rec.scrollId, kind: 'timer', action: ok ? 'run' : 'error', ok,
+                durationMs: rec.lastDurationMs,
+                summary: `${rec.type} ${rec.name || rec.id}`.trim(),
+                detail: { timerId: id, runCount: rec.runCount, error: ok ? undefined : rec.lastError, nextRunAt: rec.nextRunAt }
+            });
+        } catch (_) {}
+    }
+
+    finishTimer(id, info = {}) {
+        try {
+            const rec = this.debug.timers.get(id);
+            if (!rec) return;
+            const now = Date.now();
+            if (rec.active) {
+                rec.active = false;
+                rec.nextRunAt = null;
+                rec.completedAt = now;
+                rec.cancelledAt = now;
+                rec.cancelReason = info.reason || 'completed';
+                this._pushTimeline({
+                    scrollId: rec.scrollId, kind: 'timer', action: rec.cancelReason === 'completed' ? 'complete' : 'cancel', ok: true,
+                    summary: `${rec.type} ${rec.name || rec.id}`.trim(),
+                    detail: { timerId: id, reason: rec.cancelReason }
+                });
+            }
+        } catch (_) {}
+    }
+
+    cancelTimer(id, reason = 'cancelled') {
+        this.finishTimer(id, { reason });
+    }
+
+    cancelTimersForScroll(scrollId, reason = 'unloaded') {
+        try {
+            for (const rec of this.debug.timers.values()) {
+                if (rec && rec.scrollId === scrollId && rec.active) {
+                    this.finishTimer(rec.id, { reason });
+                }
+            }
+        } catch (_) {}
+    }
+
+    beginNetwork(info = {}) {
+        try {
+            const id = this._nextDebugId('net');
+            const url = String(info.url || '');
+            let host = '';
+            let pathname = '';
+            try { const u = new URL(url); host = u.host; pathname = u.pathname; } catch (_) {}
+            const entry = {
+                id,
+                at: Date.now(),
+                scrollId: info.scrollId || null,
+                kind: info.kind || 'http',
+                method: String(info.method || 'GET').toUpperCase(),
+                url,
+                host,
+                path: pathname,
+                status: null,
+                statusText: null,
+                ok: null,
+                pending: true,
+                durationMs: null,
+                finishedAt: null,
+                requestBytes: this._sizeOf(info.data),
+                responseBytes: null,
+                requestHeaders: this._redactHeaders(info.headers),
+                responseHeaders: null,
+                requestPreview: this._previewValue(info.data),
+                responsePreview: null,
+                error: null,
+                timeoutMs: info.timeoutMs !== undefined ? info.timeoutMs : null,
+                filePath: info.filePath || null,
+                stack: this._truncateText(info.stack || '', 1000)
+            };
+            this.debug.network.push(entry);
+            if (this.debug.network.length > 150) {
+                const idx = this.debug.network.findIndex(e => !e.pending);
+                this.debug.network.splice(idx >= 0 ? idx : 0, 1);
+            }
+            this._pushTimeline({
+                scrollId: entry.scrollId, kind: 'network', action: 'start', ok: true,
+                summary: `${entry.method} ${entry.url}`,
+                detail: { requestId: id, kind: entry.kind, method: entry.method, url: entry.url }
+            });
+            return id;
+        } catch (_) { return null; }
+    }
+
+    finishNetwork(id, patch = {}) {
+        try {
+            if (!id) return null;
+            const entry = this.debug.network.find(e => e.id === id);
+            if (!entry) return null;
+            const finishedAt = Date.now();
+            entry.pending = false;
+            entry.finishedAt = finishedAt;
+            entry.durationMs = patch.durationMs !== undefined ? Math.max(0, Number(patch.durationMs) || 0) : Math.max(0, finishedAt - entry.at);
+            if (patch.status !== undefined) entry.status = patch.status;
+            if (patch.statusText !== undefined) entry.statusText = patch.statusText;
+            entry.ok = patch.ok !== undefined ? !!patch.ok : !!(entry.status !== null && entry.status >= 200 && entry.status < 400);
+            if (patch.headers) entry.responseHeaders = this._redactHeaders(patch.headers);
+            if (patch.data !== undefined) {
+                entry.responseBytes = this._sizeOf(patch.data);
+                entry.responsePreview = this._previewValue(patch.data);
+            }
+            if (patch.error) {
+                entry.error = this._truncateText(typeof patch.error === 'string' ? patch.error : (patch.error.message || String(patch.error)), 400);
+            }
+            if (patch.filePath) entry.filePath = patch.filePath;
+            this._pushTimeline({
+                scrollId: entry.scrollId, kind: 'network', action: entry.ok ? 'finish' : 'error', ok: entry.ok,
+                durationMs: entry.durationMs,
+                summary: `${entry.method} ${entry.status !== null ? entry.status : 'ERR'} ${entry.url}`,
+                detail: { requestId: id, status: entry.status, bytes: entry.responseBytes, error: entry.error || undefined }
+            });
+            return entry;
+        } catch (_) { return null; }
+    }
+
+    beginFile(info = {}) {
+        try {
+            const id = this._nextDebugId('file');
+            const entry = {
+                id,
+                at: Date.now(),
+                scrollId: info.scrollId || null,
+                op: info.op || 'read',
+                root: info.root || 'data',
+                path: String(info.path || ''),
+                pending: true,
+                ok: null,
+                durationMs: null,
+                finishedAt: null,
+                bytes: info.bytes !== undefined ? info.bytes : null,
+                error: null,
+                detail: info.detail || null,
+                stack: this._truncateText(info.stack || '', 1000)
+            };
+            this.debug.files.push(entry);
+            if (this.debug.files.length > 250) {
+                const idx = this.debug.files.findIndex(e => !e.pending);
+                this.debug.files.splice(idx >= 0 ? idx : 0, 1);
+            }
+            this._pushTimeline({
+                scrollId: entry.scrollId, kind: 'file', action: 'start', ok: true,
+                summary: `${entry.op} ${entry.root}:${entry.path}`,
+                detail: { fileId: id, op: entry.op, root: entry.root, path: entry.path }
+            });
+            return id;
+        } catch (_) { return null; }
+    }
+
+    finishFile(id, patch = {}) {
+        try {
+            if (!id) return null;
+            const entry = this.debug.files.find(e => e.id === id);
+            if (!entry) return null;
+            entry.pending = false;
+            entry.finishedAt = Date.now();
+            entry.durationMs = patch.durationMs !== undefined ? Math.max(0, Number(patch.durationMs) || 0) : Math.max(0, entry.finishedAt - entry.at);
+            entry.ok = patch.ok !== false;
+            if (patch.path) entry.path = patch.path;
+            if (patch.bytes !== undefined) entry.bytes = patch.bytes;
+            if (patch.error) entry.error = this._truncateText(typeof patch.error === 'string' ? patch.error : (patch.error.message || String(patch.error)), 400);
+            if (patch.detail !== undefined) entry.detail = patch.detail;
+            this._pushTimeline({
+                scrollId: entry.scrollId, kind: 'file', action: entry.ok ? 'finish' : 'error', ok: entry.ok,
+                durationMs: entry.durationMs,
+                summary: `${entry.op} ${entry.root}:${entry.path}`,
+                detail: { fileId: id, bytes: entry.bytes, error: entry.error || undefined }
+            });
+            return entry;
+        } catch (_) { return null; }
+    }
+
+    recordStorageOp(scrollId, area, action, key, size, error) {
+        this._pushTimeline({
+            scrollId: scrollId || null, kind: 'storage', action: action || 'set', ok: !error,
+            summary: `${area || 'storage'}.${action || 'set'}${key ? ' ' + key : ''}`,
+            detail: { area: area || 'storage', key: key || null, bytes: size !== undefined ? size : null, error: error ? this._truncateText(String(error), 240) : undefined }
+        });
+    }
+
+    recordConsole(scrollId, level, message) {
+        try {
+            this._debugPush(this.debug.console, {
+                at: Date.now(),
+                scrollId: scrollId || null,
+                level: level || 'info',
+                message: this._truncateText(message == null ? '' : String(message), 1000)
+            }, 250);
+        } catch (_) {}
+    }
+
     recordApi(scrollId, method, argsSummary, ok, resultSummary, error, ms) {
         try {
             const now = Date.now();
@@ -254,6 +576,11 @@ class InstanceBridgeRuntime {
             commands: this.debug.commands.slice(),
             errors: this.debug.errors.slice(),
             apiCalls: this.debug.apiCalls.slice(),
+            timers: deepPlain(Array.from(this.debug.timers.values())),
+            network: deepPlain(this.debug.network.slice()),
+            files: deepPlain(this.debug.files.slice()),
+            timeline: deepPlain(this.debug.timeline.slice()),
+            console: deepPlain(this.debug.console.slice()),
             scrolls
         };
     }
@@ -265,6 +592,21 @@ class InstanceBridgeRuntime {
         this.debug.apiCalls.length = 0;
         this.debug.apiByScroll.clear();
         this.debug.listenerByScroll.clear();
+        this.debug.network.length = 0;
+        this.debug.files.length = 0;
+        this.debug.timeline.length = 0;
+        this.debug.console.length = 0;
+        for (const [id, rec] of Array.from(this.debug.timers.entries())) {
+            if (!rec || !rec.active) {
+                this.debug.timers.delete(id);
+            } else {
+                rec.runCount = 0;
+                rec.errorCount = 0;
+                rec.lastRunAt = null;
+                rec.lastDurationMs = null;
+                rec.lastError = null;
+            }
+        }
     }
 
     getState() {
@@ -364,9 +706,18 @@ class InstanceBridgeRuntime {
     }
 
     /** 内部命令执行（卷轴无感知）：优先 RCON，失败回退引擎 stdin；返回是否支持/已发送 */
+    _recordRecentScrollCommand(command) {
+        try {
+            if (this.engine && typeof this.engine.recordRecentScrollCommand === 'function') {
+                this.engine.recordRecentScrollCommand(this.instanceId, command);
+            }
+        } catch (_) {}
+    }
+
     async executeCommand(command) {
         const version = this.getMcVersion();
         const adapted = cmds.translate(command, version);
+        this._recordRecentScrollCommand(adapted);
         if (this._extensionSupportsCommand()) {
             try {
                 const res = await this.extensionAdapter.runCommand(adapted);
@@ -415,6 +766,7 @@ class InstanceBridgeRuntime {
     async executeCommandWithOutput(command, options = {}) {
         const version = this.getMcVersion();
         const adapted = cmds.translate(command, version);
+        this._recordRecentScrollCommand(adapted);
         // 第四层：扩展命令通道优先（结构化输出，直读 JVM）
         if (this._extensionSupportsCommand()) {
             try {
@@ -493,20 +845,25 @@ class InstanceBridgeRuntime {
         return !!(this.smpAdapter && this.smpAdapter.client && this.smpAdapter.client.connected);
     }
 
+    _syncOnlinePlayerNames(list) {
+        try {
+            const names = list.map(p => p && p.name).filter(Boolean);
+            const state = this.getState();
+            if (!state || !state.onlinePlayers) return;
+            const current = Array.from(state.onlinePlayers);
+            if (current.length !== names.length || current.some((n, i) => n !== names[i])) {
+                state.onlinePlayers.clear();
+                for (const n of names) state.onlinePlayers.add(n);
+            }
+        } catch (_) {}
+    }
+
     async listPlayers() {
         if (this.hasSmp() && this.smpAdapter.capabilities.has('players.list')) {
             try {
                 const list = await this.smpAdapter.listPlayers();
                 // 同步内部在线表，供其它只读能力与面板统计使用
-                const state = this.getState();
-                if (state && state.onlinePlayers) {
-                    const names = list.map(p => p.name).filter(Boolean);
-                    const current = Array.from(state.onlinePlayers);
-                    if (current.length !== names.length || current.some((n, i) => n !== names[i])) {
-                        state.onlinePlayers.clear();
-                        for (const n of names) state.onlinePlayers.add(n);
-                    }
-                }
+                this._syncOnlinePlayerNames(list);
                 return list;
             } catch (_) { /* 降级到本地在线表 */ }
         }
@@ -514,16 +871,16 @@ class InstanceBridgeRuntime {
         if (this._canOutputQuery()) {
             try {
                 const now = Date.now();
-                if (this._rconListCache && now - this._rconListCache.at < 500) return this._rconListCache.value.map(p => ({ ...p }));
+                if (this._rconListCache && now - this._rconListCache.at < 500) {
+                    const cachedList = this._rconListCache.value;
+                    this._syncOnlinePlayerNames(cachedList);
+                    return cachedList.map(p => ({ ...p }));
+                }
                 const res = await this.executeCommandWithOutput('list', { capability: 'players.list', timeoutMs: 2000 });
                 const parsed = parseListOutput(res.output);
                 if (parsed) {
                     const list = parsed.map(name => this.playerObject(name));
-                    const state = this.getState();
-                    if (state && state.onlinePlayers) {
-                        state.onlinePlayers.clear();
-                        for (const p of list) if (p.name) state.onlinePlayers.add(p.name);
-                    }
+                    this._syncOnlinePlayerNames(list);
                     this._rconListCache = { at: now, value: list };
                     return list.map(p => ({ ...p }));
                 }

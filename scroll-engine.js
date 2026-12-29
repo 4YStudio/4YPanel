@@ -21,6 +21,7 @@ const {
     validateScrollDirectory,
     scanSourceCode,
     scanScrollDirectory,
+    scanRiskDirectory,
     describeErrors
 } = require('./bridge');
 const { applySemanticApi } = require('./bridge/context.js');
@@ -128,6 +129,8 @@ const SCROLL_COMMAND_RESPONSE_RULES = [
     { pattern: /^Saved the game$/i, command: /\bsave-all\b/i },
     { pattern: /^Game rule .* (?:is already set to|has been updated to|is set to|was set to)/i, command: /\bgamerule\s+/i },
     { pattern: /^Showing new (?:actionbar )?title for /i, command: /\btitle\s+/i },
+    { pattern: /^Changed title display times for /i, command: /\btitle\s+/i },
+    { pattern: /^Displayed dialog to /i, command: /\bdialog\s+show\b/i },
     { pattern: /^The sound is too far away to be heard/i, command: /\bplaysound\b/i },
     { pattern: /^Played sound /i, command: /\bplaysound\b/i },
     { pattern: /^There are \d+ .*players online/i, command: /\blist\b/i },
@@ -1031,8 +1034,12 @@ class ScrollEngine {
             entryRel,
             timers: new Set(),
             listeners: [],
-            commands: []
+            commands: [],
+            riskWarnings: []
         };
+        try {
+            record.riskWarnings = scanRiskDirectory(path.join(holder.scrollsDir, scrollId));
+        } catch (_) { record.riskWarnings = []; }
 
         holder.scrolls.set(scrollId, record);
 
@@ -1086,6 +1093,10 @@ class ScrollEngine {
                     }
                     record.listeners = [];
                 }
+                try {
+                    const rt = this.getBridgeRuntime(instanceId);
+                    if (rt && typeof rt.cancelTimersForScroll === 'function') rt.cancelTimersForScroll(scrollId, 'load_failed');
+                } catch (_) {}
                 console.error(`[ScrollEngine:${instanceId}] 卷轴 [${scrollId}] 运行抛出异常:`, err);
             }
         }
@@ -1141,6 +1152,10 @@ class ScrollEngine {
             }
             record.timers.clear();
         }
+        try {
+            const rt = holder.bridgeRuntime || self.getBridgeRuntime(instanceId);
+            if (rt && typeof rt.cancelTimersForScroll === 'function') rt.cancelTimersForScroll(scrollId, 'unloaded');
+        } catch (_) {}
 
         // 2.5 将尚未落盘的异步存储写入立即刷盘，避免卸载后丢失最后一次数据
         try {
@@ -1218,6 +1233,24 @@ class ScrollEngine {
         const isAlive = () => {
             const rec = holder.scrolls.get(scrollId);
             return !!(rec && !rec.destroyed);
+        };
+        const runtimeRef = () => {
+            try { return self.getBridgeRuntime(instanceId); } catch (_) { return null; }
+        };
+        const captureStack = (skip = 3) => {
+            try {
+                const lines = String(new Error().stack || '').split('\n');
+                return lines.slice(skip, skip + 8).join('\n').slice(0, 1000);
+            } catch (_) { return ''; }
+        };
+        const MAX_SCROLL_FILE_BYTES = 20 * 1024 * 1024;
+        const MAX_TRANSFER_BYTES = 50 * 1024 * 1024;
+        const byteSize = (v) => {
+            try {
+                if (typeof v === 'string') return Buffer.byteLength(v, 'utf8');
+                if (Buffer.isBuffer(v)) return v.length;
+                return Buffer.byteLength(JSON.stringify(v), 'utf8');
+            } catch (_) { return 0; }
         };
 
         // 每个卷轴独立数据文件夹: instances/<instanceId>/scrolls/.data/<scrollId>/
@@ -1517,6 +1550,18 @@ class ScrollEngine {
                 && matchCronField(parts[3], date.getMonth() + 1, 1, 12)
                 && matchCronField(parts[4], date.getDay(), 0, 6);
         };
+        const nextCronRunAt = (expr, fromDate = new Date()) => {
+            try {
+                const d = new Date(fromDate.getTime());
+                d.setSeconds(0, 0);
+                d.setMinutes(d.getMinutes() + 1);
+                for (let i = 0; i < 60 * 24 * 8; i++) {
+                    if (cronMatches(expr, d)) return d.getTime();
+                    d.setMinutes(d.getMinutes() + 1);
+                }
+            } catch (_) {}
+            return null;
+        };
 
         const httpAllowed = (urlStr) => {
             try {
@@ -1533,24 +1578,135 @@ class ScrollEngine {
                 return true;
             } catch (_) { return false; }
         };
-        const httpRequest = async (method, urlStr, dataOrOptions, maybeOptions) => {
+        const httpRequest = async (method, urlStr, dataOrOptions, maybeOptions, meta = {}) => {
+            const httpMethod = String(method || 'GET').toUpperCase();
             let data = dataOrOptions;
             let options = maybeOptions || {};
-            if (method === 'GET' || method === 'DELETE') {
+            if (httpMethod === 'GET' || httpMethod === 'DELETE') {
                 options = dataOrOptions || {};
                 data = undefined;
             }
-            if (!httpAllowed(urlStr)) throw new Error('HTTP 请求目标不在允许的域名范围内');
             const { timeout = 8000, headers = {}, maxRedirects = 3, ...rest } = options || {};
-            return axios({
-                method,
-                url: urlStr,
-                data,
-                headers,
-                timeout: Math.max(500, Math.min(30000, Number(timeout) || 8000)),
-                maxRedirects,
-                ...rest
-            });
+            const timeoutMs = Math.max(500, Math.min(30000, Number(timeout) || 8000));
+            const rt = runtimeRef();
+            const requestId = (rt && typeof rt.beginNetwork === 'function')
+                ? rt.beginNetwork({
+                    scrollId,
+                    kind: meta.kind || 'http',
+                    method: httpMethod,
+                    url: String(urlStr || ''),
+                    headers: headers || {},
+                    data,
+                    timeoutMs,
+                    filePath: meta.filePath || null,
+                    stack: captureStack()
+                })
+                : null;
+            if (!httpAllowed(urlStr)) {
+                const err = new Error('HTTP 请求目标不在允许的域名范围内');
+                if (rt && requestId && typeof rt.finishNetwork === 'function') {
+                    rt.finishNetwork(requestId, { ok: false, error: err.message, status: null, durationMs: 0 });
+                }
+                throw err;
+            }
+            const startedAt = Date.now();
+            try {
+                const resp = await axios({
+                    method: httpMethod,
+                    url: urlStr,
+                    data,
+                    headers,
+                    timeout: timeoutMs,
+                    maxRedirects,
+                    ...rest
+                });
+                if (rt && requestId && typeof rt.finishNetwork === 'function') {
+                    rt.finishNetwork(requestId, {
+                        ok: true,
+                        status: resp && resp.status !== undefined ? resp.status : null,
+                        statusText: resp && resp.statusText ? resp.statusText : null,
+                        headers: resp && resp.headers ? resp.headers : {},
+                        data: resp ? resp.data : undefined,
+                        durationMs: Date.now() - startedAt
+                    });
+                }
+                return resp;
+            } catch (err) {
+                const response = err && err.response;
+                if (rt && requestId && typeof rt.finishNetwork === 'function') {
+                    rt.finishNetwork(requestId, {
+                        ok: false,
+                        status: response && response.status !== undefined ? response.status : null,
+                        statusText: response && response.statusText ? response.statusText : null,
+                        headers: response && response.headers ? response.headers : undefined,
+                        data: response ? response.data : undefined,
+                        error: err && err.message ? err.message : String(err),
+                        durationMs: Date.now() - startedAt
+                    });
+                }
+                throw err;
+            }
+        };
+
+        const scrollPackageDir = path.join(holder.scrollsDir, scrollId);
+        const instanceRootDir = self.resolveInstanceDir(instanceId);
+        const resolveScopedFile = (rootDir, relative) => {
+            const raw = String(relative == null ? '' : relative).replace(/\0/g, '').trim();
+            if (!raw) throw new Error('文件路径不能为空');
+            const target = path.resolve(rootDir, raw);
+            if (!isPathWithin(target, rootDir, true)) throw new Error('禁止访问卷轴数据目录之外的路径');
+            return target;
+        };
+        const fileRelDisplay = (rootDir, target) => path.relative(rootDir, target).replace(/\\/g, '/') || '.';
+        const isAllowedInstanceReadPath = (rel) => {
+            const r = String(rel || '').replace(/^\.\//, '');
+            if (r === 'server.properties' || r === 'usercache.json') return true;
+            if (/^[^/]+\/(?:players\/stats|stats)\/[^/]+\.json$/.test(r)) return true;
+            return false;
+        };
+        const tracedFile = async (op, rootName, rootDir, relative, extra, fn) => {
+            const rt = runtimeRef();
+            const startedAt = Date.now();
+            const rawRel = String(relative == null ? '' : relative);
+            const fileId = (rt && typeof rt.beginFile === 'function')
+                ? rt.beginFile({ scrollId, op, root: rootName, path: rawRel, detail: extra || null, stack: captureStack() })
+                : null;
+            try {
+                const target = resolveScopedFile(rootDir, rawRel);
+                const rel = fileRelDisplay(rootDir, target);
+                if (rootName === 'instance' && !isAllowedInstanceReadPath(rel)) {
+                    throw new Error('实例文件读取仅允许 server.properties、usercache.json 与玩家统计文件');
+                }
+                const out = await fn(target, rel);
+                if (rt && fileId && typeof rt.finishFile === 'function') {
+                    rt.finishFile(fileId, {
+                        ok: true,
+                        path: rel,
+                        bytes: out && out.bytes !== undefined ? out.bytes : undefined,
+                        durationMs: Date.now() - startedAt,
+                        detail: out && out.detail !== undefined ? out.detail : (extra || null)
+                    });
+                }
+                return out ? out.value : undefined;
+            } catch (err) {
+                if (rt && fileId && typeof rt.finishFile === 'function') {
+                    rt.finishFile(fileId, {
+                        ok: false,
+                        error: err && err.message ? err.message : String(err),
+                        durationMs: Date.now() - startedAt
+                    });
+                }
+                throw err;
+            }
+        };
+        const readScopedTextOrBuffer = async (target, rel, options) => {
+            const encoding = options && options.encoding ? String(options.encoding) : 'utf8';
+            const stat = await fs.promises.stat(target);
+            if (!stat.isFile()) throw new Error('目标不是文件');
+            if (stat.size > MAX_SCROLL_FILE_BYTES) throw new Error(`文件过大 (${stat.size} bytes > ${MAX_SCROLL_FILE_BYTES})`);
+            const buf = await fs.promises.readFile(target);
+            const value = encoding === 'buffer' ? buf : buf.toString(encoding === 'base64' ? 'base64' : (encoding || 'utf8'));
+            return { value, bytes: buf.length, detail: { encoding, size: buf.length, path: rel } };
         };
 
         const ctx = {
@@ -1578,6 +1734,8 @@ class ScrollEngine {
                 info: (...args) => {
                     const msg = args.map(formatLogArg).join(' ');
                     console.log(`[Scroll:${instanceId}:${scrollId}]`, msg);
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordConsole === 'function') rt.recordConsole(scrollId, 'info', msg);
                     if (self.appendLog) {
                         const name = (manifest && (manifest.name?.zh || manifest.name)) || scrollId;
                         self.appendLog(instanceId, `[卷轴:${name}] ${msg}\n`);
@@ -1586,6 +1744,8 @@ class ScrollEngine {
                 warn: (...args) => {
                     const msg = args.map(formatLogArg).join(' ');
                     console.warn(`[Scroll:${instanceId}:${scrollId}]`, msg);
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordConsole === 'function') rt.recordConsole(scrollId, 'warn', msg);
                     if (self.appendLog) {
                         const name = (manifest && (manifest.name?.zh || manifest.name)) || scrollId;
                         self.appendLog(instanceId, `[卷轴:${name}] [警告] ${msg}\n`);
@@ -1594,6 +1754,8 @@ class ScrollEngine {
                 error: (...args) => {
                     const msg = args.map(formatLogArg).join(' ');
                     console.error(`[Scroll:${instanceId}:${scrollId}]`, msg);
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordConsole === 'function') rt.recordConsole(scrollId, 'error', msg);
                     if (self.appendLog) {
                         const name = (manifest && (manifest.name?.zh || manifest.name)) || scrollId;
                         self.appendLog(instanceId, `[卷轴:${name}] [错误] ${msg}\n`);
@@ -1604,11 +1766,21 @@ class ScrollEngine {
             sleep: (ms) => new Promise((resolve, reject) => {
                 const rec = holder.scrolls.get(scrollId);
                 if (!rec || rec.destroyed) return reject(createScrollCancelError());
+                const delay = Math.max(0, Number(ms) || 0);
+                const startedAt = Date.now();
+                const rt = runtimeRef();
+                const timerId = (rt && typeof rt.createTimerRecord === 'function')
+                    ? rt.createTimerRecord({ scrollId, type: 'sleep', name: 'sleep', delayMs: delay, nextRunAt: startedAt + delay, stack: captureStack() })
+                    : null;
                 const timer = setTimeout(() => {
                     if (rec.timers) rec.timers.delete(timer);
                     if (rec.pendingSleeps) rec.pendingSleeps.delete(timer);
+                    if (rt && timerId && typeof rt.recordTimerRun === 'function') {
+                        rt.recordTimerRun(timerId, { ok: true, durationMs: Date.now() - startedAt });
+                    }
+                    if (rt && timerId && typeof rt.finishTimer === 'function') rt.finishTimer(timerId, { reason: 'completed' });
                     resolve();
-                }, Math.max(0, Number(ms) || 0));
+                }, delay);
                 if (rec.timers) rec.timers.add(timer);
                 if (!rec.pendingSleeps) rec.pendingSleeps = new Map();
                 rec.pendingSleeps.set(timer, reject);
@@ -1624,26 +1796,48 @@ class ScrollEngine {
             onServerStart: (handler) => addListener('serverStart', handler),
             onServerStop: (handler) => addListener('serverStop', handler),
 
-            // 定时任务调度（精准作用于当前实例）
+            // 定时任务调度（精准作用于当前实例，所有执行均写入调试遥测）
             schedule: (intervalMs, taskFn) => {
                 if (typeof taskFn !== 'function') throw new Error('scroll.schedule 需要一个任务函数');
                 if (!isAlive()) return () => {};
                 const ms = Math.max(10, Number(intervalMs) || 1000);
+                const rt = runtimeRef();
+                const timerId = (rt && typeof rt.createTimerRecord === 'function')
+                    ? rt.createTimerRecord({ scrollId, type: 'interval', name: taskFn.name || '', intervalMs: ms, nextRunAt: Date.now() + ms, stack: captureStack() })
+                    : null;
                 let inFlight = false;
                 const timer = setInterval(() => {
-                    if (!isAlive()) { clearInterval(timer); return; }
+                    if (!isAlive()) { clearInterval(timer); if (rt && timerId && typeof rt.cancelTimer === 'function') rt.cancelTimer(timerId, 'disposed'); return; }
                     // 上一轮异步任务尚未结束时跳过本轮，避免慢任务重叠造成指令风暴
                     if (inFlight) return;
+                    const runStart = Date.now();
                     let ret;
                     try {
                         ret = taskFn(instanceId);
                     } catch (err) {
+                        if (rt && timerId && typeof rt.recordTimerRun === 'function') {
+                            rt.recordTimerRun(timerId, { ok: false, error: err && err.message ? err.message : String(err), durationMs: Date.now() - runStart, nextRunAt: Date.now() + ms });
+                        }
                         logHandlerError('schedule', err);
                         return;
                     }
                     if (ret && typeof ret.then === 'function') {
                         inFlight = true;
-                        ret.then(() => { inFlight = false; }, (err) => { inFlight = false; logHandlerError('schedule', err); });
+                        if (rt && timerId && typeof rt.updateTimerRecord === 'function') rt.updateTimerRecord(timerId, { inFlight: true, lastRunAt: runStart });
+                        ret.then(() => {
+                            inFlight = false;
+                            if (rt && timerId && typeof rt.recordTimerRun === 'function') {
+                                rt.recordTimerRun(timerId, { ok: true, durationMs: Date.now() - runStart, nextRunAt: Date.now() + ms });
+                            }
+                        }, (err) => {
+                            inFlight = false;
+                            if (rt && timerId && typeof rt.recordTimerRun === 'function') {
+                                rt.recordTimerRun(timerId, { ok: false, error: err && err.message ? err.message : String(err), durationMs: Date.now() - runStart, nextRunAt: Date.now() + ms });
+                            }
+                            logHandlerError('schedule', err);
+                        });
+                    } else if (rt && timerId && typeof rt.recordTimerRun === 'function') {
+                        rt.recordTimerRun(timerId, { ok: true, durationMs: Date.now() - runStart, nextRunAt: Date.now() + ms });
                     }
                 }, ms);
                 const timers = recordTimers();
@@ -1651,6 +1845,7 @@ class ScrollEngine {
                 return () => {
                     clearInterval(timer);
                     if (timers) timers.delete(timer);
+                    if (rt && timerId && typeof rt.cancelTimer === 'function') rt.cancelTimer(timerId, 'disposed');
                 };
             },
 
@@ -1659,16 +1854,34 @@ class ScrollEngine {
                 if (typeof taskFn !== 'function') throw new Error('scroll.scheduleOnce 需要一个任务函数');
                 if (!isAlive()) return () => {};
                 const ms = Math.max(0, Number(delayMs) || 0);
+                const rt = runtimeRef();
+                const timerId = (rt && typeof rt.createTimerRecord === 'function')
+                    ? rt.createTimerRecord({ scrollId, type: 'once', name: taskFn.name || '', delayMs: ms, nextRunAt: Date.now() + ms, stack: captureStack() })
+                    : null;
                 const timers = recordTimers();
                 const timer = setTimeout(() => {
                     if (timers) timers.delete(timer);
-                    if (!isAlive()) return;
+                    if (!isAlive()) { if (rt && timerId && typeof rt.cancelTimer === 'function') rt.cancelTimer(timerId, 'disposed'); return; }
+                    const runStart = Date.now();
                     try {
                         const ret = taskFn(instanceId);
                         if (ret && typeof ret.then === 'function') {
-                            ret.then(() => {}, err => logHandlerError('scheduleOnce', err));
+                            if (rt && timerId && typeof rt.updateTimerRecord === 'function') rt.updateTimerRecord(timerId, { inFlight: true, lastRunAt: runStart });
+                            ret.then(() => {
+                                if (rt && timerId && typeof rt.recordTimerRun === 'function') rt.recordTimerRun(timerId, { ok: true, durationMs: Date.now() - runStart });
+                                if (rt && timerId && typeof rt.finishTimer === 'function') rt.finishTimer(timerId, { reason: 'completed' });
+                            }, err => {
+                                if (rt && timerId && typeof rt.recordTimerRun === 'function') rt.recordTimerRun(timerId, { ok: false, error: err && err.message ? err.message : String(err), durationMs: Date.now() - runStart });
+                                if (rt && timerId && typeof rt.finishTimer === 'function') rt.finishTimer(timerId, { reason: 'failed' });
+                                logHandlerError('scheduleOnce', err);
+                            });
+                        } else {
+                            if (rt && timerId && typeof rt.recordTimerRun === 'function') rt.recordTimerRun(timerId, { ok: true, durationMs: Date.now() - runStart });
+                            if (rt && timerId && typeof rt.finishTimer === 'function') rt.finishTimer(timerId, { reason: 'completed' });
                         }
                     } catch (err) {
+                        if (rt && timerId && typeof rt.recordTimerRun === 'function') rt.recordTimerRun(timerId, { ok: false, error: err && err.message ? err.message : String(err), durationMs: Date.now() - runStart });
+                        if (rt && timerId && typeof rt.finishTimer === 'function') rt.finishTimer(timerId, { reason: 'failed' });
                         logHandlerError('scheduleOnce', err);
                     }
                 }, ms);
@@ -1676,6 +1889,7 @@ class ScrollEngine {
                 return () => {
                     clearTimeout(timer);
                     if (timers) timers.delete(timer);
+                    if (rt && timerId && typeof rt.cancelTimer === 'function') rt.cancelTimer(timerId, 'disposed');
                 };
             },
 
@@ -1770,11 +1984,15 @@ class ScrollEngine {
                     const cache = loadStorage();
                     cache[key] = value;
                     saveStorage();
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordStorageOp === 'function') rt.recordStorageOp(scrollId, 'storage', 'set', key, byteSize(value));
                 },
                 delete: (key) => {
                     const cache = loadStorage();
                     delete cache[key];
                     saveStorage();
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordStorageOp === 'function') rt.recordStorageOp(scrollId, 'storage', 'delete', key);
                 },
                 has: (key) => Object.prototype.hasOwnProperty.call(loadStorage(), key),
                 keys: () => Object.keys(loadStorage()),
@@ -1782,6 +2000,8 @@ class ScrollEngine {
                 clear: () => {
                     storageCache = {};
                     saveStorage();
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordStorageOp === 'function') rt.recordStorageOp(scrollId, 'storage', 'clear');
                 }
             },
 
@@ -1795,11 +2015,15 @@ class ScrollEngine {
                     const cache = loadSharedCache();
                     cache[key] = value;
                     saveSharedCache();
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordStorageOp === 'function') rt.recordStorageOp(scrollId, 'sharedStorage', 'set', key, byteSize(value));
                 },
                 delete: (key) => {
                     const cache = loadSharedCache();
                     delete cache[key];
                     saveSharedCache();
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordStorageOp === 'function') rt.recordStorageOp(scrollId, 'sharedStorage', 'delete', key);
                 },
                 has: (key) => Object.prototype.hasOwnProperty.call(loadSharedCache(), key),
                 keys: () => Object.keys(loadSharedCache()),
@@ -1807,6 +2031,8 @@ class ScrollEngine {
                 clear: () => {
                     holder._sharedStorageCache = {};
                     saveSharedCache();
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordStorageOp === 'function') rt.recordStorageOp(scrollId, 'sharedStorage', 'clear');
                 }
             },
 
@@ -1833,6 +2059,8 @@ class ScrollEngine {
                     base.updatedAt = now;
                     profiles[key] = base;
                     saveProfilesCache();
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordStorageOp === 'function') rt.recordStorageOp(scrollId, 'playerData', 'set', rawName || key, byteSize(patch));
                     return cloneProfile(base);
                 },
                 add: (player, field, delta = 1) => {
@@ -1852,6 +2080,8 @@ class ScrollEngine {
                     base.updatedAt = now;
                     profiles[key] = base;
                     saveProfilesCache();
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordStorageOp === 'function') rt.recordStorageOp(scrollId, 'playerData', 'add', `${rawName || key}.${field}`, byteSize(next));
                     return next;
                 },
                 increment: (player, field, delta = 1) => ctx.playerData.add(player, field, delta),
@@ -1861,6 +2091,8 @@ class ScrollEngine {
                     if (!profile) return false;
                     delete profiles[key];
                     saveProfilesCache();
+                    const rt = runtimeRef();
+                    if (rt && typeof rt.recordStorageOp === 'function') rt.recordStorageOp(scrollId, 'playerData', 'remove', key);
                     return true;
                 },
                 all: () => {
@@ -1935,32 +2167,187 @@ class ScrollEngine {
             // 简单 Cron 调度（5 段：分 时 日 月 周，支持 * , - /）
             scheduleCron: (expr, taskFn) => {
                 if (typeof taskFn !== 'function') throw new Error('scroll.scheduleCron 需要一个任务函数');
-                if (String(expr || '').trim().split(/\s+/).length !== 5) throw new Error('无效的 Cron 表达式，需要 5 段');
+                const exprStr = String(expr || '').trim();
+                if (exprStr.split(/\s+/).length !== 5) throw new Error('无效的 Cron 表达式，需要 5 段');
                 if (!isAlive()) return () => {};
+                const rt = runtimeRef();
+                const timerId = (rt && typeof rt.createTimerRecord === 'function')
+                    ? rt.createTimerRecord({ scrollId, type: 'cron', name: taskFn.name || '', cron: exprStr, nextRunAt: nextCronRunAt(exprStr), stack: captureStack() })
+                    : null;
                 let lastKey = '';
                 let inFlight = false;
                 const timer = setInterval(() => {
-                    if (!isAlive()) { clearInterval(timer); return; }
+                    if (!isAlive()) { clearInterval(timer); if (rt && timerId && typeof rt.cancelTimer === 'function') rt.cancelTimer(timerId, 'disposed'); return; }
                     const now = new Date();
                     const key = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}-${now.getHours()}-${now.getMinutes()}`;
                     if (key === lastKey) return;
-                    if (!cronMatches(expr, now)) return;
+                    if (!cronMatches(exprStr, now)) return;
                     lastKey = key;
                     if (inFlight) return;
+                    const runStart = Date.now();
+                    if (rt && timerId && typeof rt.updateTimerRecord === 'function') {
+                        rt.updateTimerRecord(timerId, { inFlight: true, lastRunAt: runStart, nextRunAt: nextCronRunAt(exprStr, now) });
+                    }
                     try {
                         const ret = taskFn({ instanceId, date: now });
                         if (ret && typeof ret.then === 'function') {
                             inFlight = true;
-                            ret.then(() => { inFlight = false; }, err => { inFlight = false; logHandlerError('scheduleCron', err); });
+                            ret.then(() => {
+                                inFlight = false;
+                                if (rt && timerId && typeof rt.recordTimerRun === 'function') rt.recordTimerRun(timerId, { ok: true, durationMs: Date.now() - runStart, nextRunAt: nextCronRunAt(exprStr) });
+                            }, err => {
+                                inFlight = false;
+                                if (rt && timerId && typeof rt.recordTimerRun === 'function') rt.recordTimerRun(timerId, { ok: false, error: err && err.message ? err.message : String(err), durationMs: Date.now() - runStart, nextRunAt: nextCronRunAt(exprStr) });
+                                logHandlerError('scheduleCron', err);
+                            });
+                        } else if (rt && timerId && typeof rt.recordTimerRun === 'function') {
+                            rt.recordTimerRun(timerId, { ok: true, durationMs: Date.now() - runStart, nextRunAt: nextCronRunAt(exprStr) });
                         }
-                    } catch (err) { logHandlerError('scheduleCron', err); }
+                    } catch (err) {
+                        if (rt && timerId && typeof rt.recordTimerRun === 'function') rt.recordTimerRun(timerId, { ok: false, error: err && err.message ? err.message : String(err), durationMs: Date.now() - runStart, nextRunAt: nextCronRunAt(exprStr) });
+                        logHandlerError('scheduleCron', err);
+                    }
                 }, 15000);
                 const timers = recordTimers();
                 if (timers) timers.add(timer);
                 return () => {
                     clearInterval(timer);
                     if (timers) timers.delete(timer);
+                    if (rt && timerId && typeof rt.cancelTimer === 'function') rt.cancelTimer(timerId, 'disposed');
                 };
+            },
+
+            // 受控文件 API（仅限卷轴数据目录；读包内/实例文件为只读受限路径；所有操作写入调试遥测）
+            files: {
+                async read(relative, options = {}) {
+                    return tracedFile('read', 'data', scrollDataDir, relative, { encoding: (options && options.encoding) || 'utf8' }, async (target, rel) => readScopedTextOrBuffer(target, rel, options));
+                },
+                async write(relative, data, options = {}) {
+                    return tracedFile('write', 'data', scrollDataDir, relative, { size: byteSize(data) }, async (target, rel) => {
+                        const buf = Buffer.isBuffer(data) ? data : (data instanceof Uint8Array ? Buffer.from(data) : Buffer.from(String(data == null ? '' : data), 'utf8'));
+                        if (buf.length > MAX_SCROLL_FILE_BYTES) throw new Error(`写入内容过大 (${buf.length} bytes > ${MAX_SCROLL_FILE_BYTES})`);
+                        if (!options || options.createDirs !== false) await fs.promises.mkdir(path.dirname(target), { recursive: true });
+                        await fs.promises.writeFile(target, buf);
+                        return { value: { path: rel, bytes: buf.length }, bytes: buf.length, detail: { size: buf.length, createdDirs: !options || options.createDirs !== false } };
+                    });
+                },
+                async append(relative, data) {
+                    return tracedFile('append', 'data', scrollDataDir, relative, { size: byteSize(data) }, async (target, rel) => {
+                        const buf = Buffer.isBuffer(data) ? data : (data instanceof Uint8Array ? Buffer.from(data) : Buffer.from(String(data == null ? '' : data), 'utf8'));
+                        if (buf.length > MAX_SCROLL_FILE_BYTES) throw new Error(`追加内容过大 (${buf.length} bytes > ${MAX_SCROLL_FILE_BYTES})`);
+                        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+                        await fs.promises.appendFile(target, buf);
+                        return { value: { path: rel, bytes: buf.length }, bytes: buf.length, detail: { size: buf.length } };
+                    });
+                },
+                async delete(relative, options = {}) {
+                    return tracedFile('delete', 'data', scrollDataDir, relative, { recursive: !!(options && options.recursive) }, async (target, rel) => {
+                        let stat;
+                        try { stat = await fs.promises.lstat(target); } catch (err) { if (err && err.code === 'ENOENT') return { value: false, detail: { deleted: false } }; throw err; }
+                        if (stat.isDirectory()) {
+                            if (!(options && options.recursive === true)) throw new Error('目标是目录，需要 options.recursive=true 才能递归删除');
+                            await fs.promises.rm(target, { recursive: true, force: true });
+                        } else {
+                            await fs.promises.unlink(target);
+                        }
+                        return { value: true, detail: { deleted: true, isDirectory: stat.isDirectory(), recursive: !!(options && options.recursive) } };
+                    });
+                },
+                async exists(relative) {
+                    return tracedFile('exists', 'data', scrollDataDir, relative, null, async (target) => {
+                        try { await fs.promises.access(target); return { value: true, detail: { exists: true } }; }
+                        catch (_) { return { value: false, detail: { exists: false } }; }
+                    });
+                },
+                async stat(relative) {
+                    return tracedFile('stat', 'data', scrollDataDir, relative, null, async (target, rel) => {
+                        try {
+                            const st = await fs.promises.stat(target);
+                            const value = { path: rel, size: st.size, isFile: st.isFile(), isDirectory: st.isDirectory(), mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs };
+                            return { value, bytes: st.size, detail: { exists: true, size: st.size, isDirectory: st.isDirectory() } };
+                        } catch (err) {
+                            if (err && err.code === 'ENOENT') return { value: null, detail: { exists: false } };
+                            throw err;
+                        }
+                    });
+                },
+                async list(relative = '.') {
+                    return tracedFile('list', 'data', scrollDataDir, relative, null, async (target, rel) => {
+                        const entries = await fs.promises.readdir(target, { withFileTypes: true });
+                        const out = [];
+                        for (const e of entries) {
+                            const full = path.join(target, e.name);
+                            let st = null;
+                            try { st = await fs.promises.stat(full); } catch (_) {}
+                            out.push({
+                                name: e.name,
+                                path: rel === '.' ? e.name : `${rel}/${e.name}`,
+                                isDirectory: !!e.isDirectory(),
+                                isFile: !!e.isFile(),
+                                size: st ? st.size : 0,
+                                mtimeMs: st ? st.mtimeMs : null
+                            });
+                        }
+                        out.sort((a, b) => (a.isDirectory === b.isDirectory ? a.name.localeCompare(b.name) : (a.isDirectory ? -1 : 1)));
+                        return { value: out, detail: { count: out.length, path: rel } };
+                    });
+                },
+                async mkdir(relative) {
+                    return tracedFile('mkdir', 'data', scrollDataDir, relative, null, async (target, rel) => {
+                        await fs.promises.mkdir(target, { recursive: true });
+                        return { value: true, detail: { path: rel, recursive: true } };
+                    });
+                },
+                async readPackage(relative, options = {}) {
+                    return tracedFile('readPackage', 'package', scrollPackageDir, relative, { encoding: (options && options.encoding) || 'utf8' }, async (target, rel) => readScopedTextOrBuffer(target, rel, options));
+                },
+                async readInstance(relative, options = {}) {
+                    return tracedFile('readInstance', 'instance', instanceRootDir, relative, { encoding: (options && options.encoding) || 'utf8' }, async (target, rel) => readScopedTextOrBuffer(target, rel, options));
+                },
+                async download(url, relative, options = {}) {
+                    const opts = options && typeof options === 'object' ? options : {};
+                    const maxBytes = Math.max(1024, Math.min(MAX_TRANSFER_BYTES, Number(opts.maxBytes) || 10 * 1024 * 1024));
+                    return tracedFile('download', 'data', scrollDataDir, relative, { url: String(url || ''), maxBytes }, async (target, rel) => {
+                        const reqOpts = {
+                            responseType: 'arraybuffer',
+                            timeout: opts.timeout,
+                            headers: opts.headers || {},
+                            maxRedirects: opts.maxRedirects,
+                            maxContentLength: maxBytes + 1024
+                        };
+                        const resp = await httpRequest('GET', url, reqOpts, undefined, { kind: 'download', filePath: rel });
+                        const buf = Buffer.isBuffer(resp && resp.data) ? resp.data : Buffer.from((resp && resp.data) || []);
+                        if (buf.length > maxBytes) throw new Error(`下载文件过大 (${buf.length} bytes > ${maxBytes})`);
+                        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+                        await fs.promises.writeFile(target, buf);
+                        return {
+                            value: { path: rel, bytes: buf.length, status: resp.status, headers: resp.headers || {} },
+                            bytes: buf.length,
+                            detail: { url: String(url || ''), status: resp.status, size: buf.length, maxBytes }
+                        };
+                    });
+                },
+                async upload(relative, url, options = {}) {
+                    const opts = options && typeof options === 'object' ? options : {};
+                    return tracedFile('upload', 'data', scrollDataDir, relative, { url: String(url || '') }, async (target, rel) => {
+                        const st = await fs.promises.stat(target);
+                        if (!st.isFile()) throw new Error('上传目标不是文件');
+                        if (st.size > MAX_TRANSFER_BYTES) throw new Error(`上传文件过大 (${st.size} bytes > ${MAX_TRANSFER_BYTES})`);
+                        const buf = await fs.promises.readFile(target);
+                        const method = String(opts.method || 'POST').toUpperCase();
+                        const headers = Object.assign({ 'content-type': 'application/octet-stream' }, opts.headers || {});
+                        const resp = await httpRequest(method, url, buf, {
+                            timeout: opts.timeout,
+                            headers,
+                            maxRedirects: opts.maxRedirects
+                        }, { kind: 'upload', filePath: rel });
+                        return {
+                            value: { path: rel, bytes: buf.length, status: resp.status, headers: resp.headers || {} },
+                            bytes: buf.length,
+                            detail: { url: String(url || ''), method, status: resp.status, size: buf.length }
+                        };
+                    });
+                }
             },
 
             // HTTP 请求辅助（支持 allowedHosts 白名单）
@@ -2055,6 +2442,7 @@ class ScrollEngine {
             schedule: ['schedule', 'scheduleOnce', 'scheduleCron'],
             events: ['events.on', 'events.once'],
             players: ['players.list', 'players.get', 'players.stats', 'players.has', 'players.onlineCount'],
+            files: ['files.read', 'files.write', 'files.append', 'files.delete', 'files.exists', 'files.stat', 'files.list', 'files.mkdir', 'files.readPackage', 'files.readInstance', 'files.download', 'files.upload'],
             service: ['registerService', 'getService', 'hasService', 'listServices']
         };
         for (const [cap, paths] of Object.entries(capMap)) {
@@ -2177,8 +2565,8 @@ class ScrollEngine {
 
         const raw = String(msg);
         const recentCommands = this.getRecentScrollCommands(iid);
-        // 快路径：既不在指令回显窗口内、也不含卷轴回显标记时直接放行，避免逐行切分与正则匹配
-        if (!recentCommands.length && !raw.includes('[卷轴]')) return msg;
+        // 快路径：既不在指令回显窗口内、也不含卷轴/Rcon 回显标记时直接放行，避免逐行切分与正则匹配
+        if (!recentCommands.length && !raw.includes('[卷轴]') && !raw.includes('[Rcon:')) return msg;
         const eol = raw.includes('\r\n') ? '\r\n' : '\n';
         const hadTrailingNewline = /\r?\n$/.test(raw);
         const lines = raw.split(/\r?\n/);
@@ -2189,9 +2577,11 @@ class ScrollEngine {
                 .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
                 .replace(/(?:§|¤)[0-9a-fk-or]/gi, '');
             if (/^\s*>\s*\[卷轴\]/.test(cleanLine)) continue;
-            if (recentCommands.length) {
-                let body = cleanLine.replace(/^.*?\]:\s*/, '').replace(/^\[Not Secure\]\s*/i, '').replace(/^System chat:\s*/i, '').trim();
-                if (body && SCROLL_COMMAND_RESPONSE_RULES.some(rule => rule.pattern.test(body) && (!rule.command || recentCommands.some(item => rule.command.test(item.command))))) continue;
+            let body = cleanLine.replace(/^.*?\]:\s*/, '').replace(/^\[Not Secure\]\s*/i, '').replace(/^System chat:\s*/i, '').trim();
+            // 面板内部 RCON 通道仅由卷轴兼容层使用：隐藏卷轴指令输出时，整行过滤 Rcon 指令反馈
+            if (/^\[Rcon:/i.test(body)) continue;
+            if (recentCommands.length && body) {
+                if (SCROLL_COMMAND_RESPONSE_RULES.some(rule => rule.pattern.test(body) && (!rule.command || recentCommands.some(item => rule.command.test(item.command))))) continue;
             }
             kept.push(line);
         }
@@ -2719,6 +3109,7 @@ class ScrollEngine {
                 config: manifest.config || {},
                 configSchema: manifest.configSchema || [],
                 permissions: Array.isArray(manifest.permissions) ? manifest.permissions : [],
+                riskWarnings: record && Array.isArray(record.riskWarnings) ? record.riskWarnings : [],
                 dependencies: Array.isArray(manifest.dependencies) ? manifest.dependencies : [],
                 entry: resolveScrollEntryRel(manifest),
                 dependencyWarnings: (Array.isArray(manifest.dependencies) ? manifest.dependencies : []).filter(dep => {
@@ -2853,6 +3244,8 @@ class ScrollEngine {
                 optional,
                 requiresMissing,
                 optionalMissing,
+                permissions: Array.isArray(item.permissions) ? item.permissions : [],
+                riskWarnings: Array.isArray(item.riskWarnings) ? item.riskWarnings : [],
                 semanticListeners,
                 listenerCount: semanticListeners.reduce((a, b) => a + b.count, 0),
                 timers: rec && rec.timers ? rec.timers.size : 0,
@@ -2877,7 +3270,12 @@ class ScrollEngine {
                 events: snap.events.slice(-150),
                 commands: snap.commands.slice(-150),
                 errors: snap.errors.slice(-100),
-                apiCalls: snap.apiCalls.slice(-250)
+                apiCalls: snap.apiCalls.slice(-250),
+                timers: Array.isArray(snap.timers) ? snap.timers.slice(-120) : [],
+                network: Array.isArray(snap.network) ? snap.network.slice(-120) : [],
+                files: Array.isArray(snap.files) ? snap.files.slice(-150) : [],
+                timeline: Array.isArray(snap.timeline) ? snap.timeline.slice(-250) : [],
+                console: Array.isArray(snap.console) ? snap.console.slice(-150) : []
             },
             logs: Array.isArray(logs) ? logs.slice(-120) : []
         };

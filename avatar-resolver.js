@@ -10,7 +10,7 @@
 const axios = require('axios');
 
 const AVATAR_CACHE_VERSION = 'v3';
-const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) 4YPanel-Avatar/3.0.0';
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) 4YPanel-Avatar/3.1.0';
 
 const _profileCache = new Map();   // name(lower) -> { status, uuid, ts }
 const _inFlight = new Map();       // `${name}_${size}` -> Promise<{data,mime,source}|null>

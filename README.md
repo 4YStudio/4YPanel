@@ -83,6 +83,7 @@ A lightweight, modern, and high-performance Minecraft server web management pane
 
 本面板为以下功能与第三方生态提供了专属的图形化管理界面：
 
+- **4YBossTracker 服务端扩展** - 玩家成长中心（`player-growth`）世界 Boss 的精准伤害追踪（含弓箭/三叉戟/弹射物）与 Boss/仆从阳光免疫 Mixin（[源码与 README](./docs/server-mods/4YBossTracker/README.md) · [预编译 JAR](./docs/server-mods/4YBossTracker-1.1.0+26.4.jar)）
 - **Paper / Purpur / Spigot 插件管理** - 本地插件解析、版本识别、无损启禁用与 Modrinth 插件生态
 - **Fabric / Forge / NeoForge 模组管理** - 模组元数据展示、状态切换与 Modrinth 模组生态
 - **FRP 内网穿透** - 内置的内网穿透管理器
@@ -256,6 +257,7 @@ The exclusive **Scroll (卷轴)** automation script system has been rebuilt arou
 
 This panel features dedicated GUI integrations for:
 
+- **4YBossTracker Server Extension** - precise World Boss damage tracking (melee, arrows, tridents, projectiles) and sunlight-immunity Mixins for bosses/minions in Player Growth (`player-growth`) ([source & README](./docs/server-mods/4YBossTracker/README.md) · [prebuilt JAR](./docs/server-mods/4YBossTracker-1.1.0+26.4.jar))
 - **Paper / Purpur / Spigot Plugins** - Local jar parsing, version detection, non-destructive toggling, and Modrinth plugin store
 - **Fabric / Forge / NeoForge Mods** - Mod metadata display, state toggle, and Modrinth mod ecosystem
 - **FRP**: Built-in intranet penetration manager

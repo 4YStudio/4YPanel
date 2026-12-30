@@ -1,0 +1,30 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.20.2'
+}
+version = "${project.mod_version}+${project.minecraft_version}"
+group = project.maven_group
+base { archivesName = project.archives_base_name }
+repositories {
+    maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+    mavenCentral()
+}
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+}
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(Integer.parseInt(project.java_version)) }
+}
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = Integer.parseInt(project.java_version)
+    it.options.encoding = 'UTF-8'
+}
+processResources {
+    inputs.property "version", project.version
+    inputs.property "mc_range", project.mc_range
+    inputs.property "java_version", project.java_version
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version, "mc_range": project.mc_range, "java_version": project.java_version
+    }
+}

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "foury_bosstracker",
+  "version": "${version}",
+  "name": "4YPanel Boss Tracker Extension",
+  "description": "4YPanel 服务端扩展：精准统计玩家对世界Boss造成的全部伤害（含弓箭、三叉戟、药水等），并让世界Boss与仆从免疫阳光灼烧/不躲避阳光。",
+  "authors": [
+    "4YStudio"
+  ],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "server": [
+      "com.fourystudio.bosstracker.BossTrackerMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "${mc_range}",
+    "java": ">=${java_version}",
+    "fabric-api": "*"
+  },
+  "mixins": [
+    "foury_bosstracker.mixins.json"
+  ]
+}

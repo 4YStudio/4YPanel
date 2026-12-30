@@ -1,5 +1,73 @@
 # 4YPanel 更新日志
 
+## [3.1.1] - 2026-12-30
+
+- **版本更新：由 `3.1.0` 提升至 `3.1.1`（本版本汇总以下全部更新）**
+  - 构建产物名同步更新为 `4YPanel-311-linux-x64` / `4YPanel-311-linux-arm64`。
+
+- **卷轴兼容层（Bridge API）扩展：世界 Boss 所需接口**
+  - 新增能力与卷轴 API：`world.entities.spawn` / `query`（支持 `includePos`） / `remove` / `mount`（`/ride mount` 骑乘组合） / `effect`（对实体施加药水效果）、`world.chunks.forceload`（`forceLoad` / `release` / `isForceLoaded`，解析 `forceload query`）、`world.terrain.findSurface`（`spreadplayers under` 地表搜索，支持 `requireSafe` 重试与 `attempts`、按维度限制搜索高度）、`world.bossbar`（`show` / `update` / `clear`）；
+  - `world.entities.spawn` 支持名称文本组件（装备支持 26.x 附魔组件 `item[enchantments={sharpness:4,...}]`）、（26.x SNBT / 旧版 JSON 自动适配）、Tags、持久化/发光/无 AI、属性强化（`max_health`、`attack_damage`、`armor`、`movement_speed` 等）、当前血量 `data merge` 同步、装备槽位 `item replace entity`、药水效果、`clearDrops`（`DeathLootTable:"minecraft:empty"` + 手部/盔甲掉落概率 0）、指定维度执行；
+  - 修复数据包采样器维度误判：原先 `execute in <dim> if entity @s` 恒真导致所有玩家 `scrollbridge_dim` 恒为末地；改用 26.x `location_check` 谓词（`type` 字段，随包下发单数/复数 `predicate(s)/dim_*.json`），正确区分主世界/下界/末地；`players.get()` 返回维度同步修复；
+  - 修复末地/下界搜索高度越界：`findSurface` 自动把搜索高度钳制到末地 ≤254、下界 ≤126，避免标记实体生成在维度高度外被清除。
+
+- **通用卷轴操作面板机制（面板不再硬编码具体卷轴）**
+  - 卷轴可通过 `scroll.registerService('panel:' + scroll.id, { getPanel, invokePanelAction })` 向面板声明自己的操作界面（需要 `service` 权限，按卷轴 owner 查找，多卷轴不冲突）；
+  - 通用 API：`GET /api/scrolls/:id/panel` 获取描述；`POST /api/scrolls/:id/panel/:action`（body: `{ values }`）执行动作并返回新面板；`GET /api/scrolls` 增加 `hasPanel` 标记；
+  - 面板描述支持 `title / subtitle / icon / refreshMs / status[] / fields[] / actions[]`：状态项（label/value/tone/mono）、字段（select/boolean/text/number/options/default/disabled/help）、动作（id/label/icon/style/confirm/disabled/tooltip）；
+  - `ScrollManager` 改为通用渲染：卷轴卡片操作区出现「操作面板」按钮（滑杆图标）时打开通用模态框，自动渲染状态、表单与动作，支持确认、刷新、自动刷新；已移除顶部硬编码世界 Boss 卡片与专用 `/api/scrolls/world-boss/*` 接口；
+  - 卷轴开发文档（`docs/scrolls-guide`）新增「通用卷轴操作面板协议」章节及世界 Boss/扩展 API 说明；`types/scroll-api.d.ts` 同步新增接口类型。
+
+- **玩家成长中心（player-growth 2.4.0）世界 Boss 完整功能**
+  - **由面板管理员控制**：移除玩家聊天命令 `!boss / !世界boss / !worldboss`，只能在面板操作面板中开启/终止/补发奖励；支持指定目标在线玩家、强制开启（忽略次数/冷却且不计次数）、查看历史战果；
+  - **14 种 Boss 模板池（10 种单体 + 4 种骑乘组合，全部带附魔装备）**：`abyss_lord` 深渊领主（沿用旧 `worldBoss*` 模板配置）、`frost_queen` 霜冻女王（流浪者远程）、`plague_priest` 瘟疫祭司（沼泽妖远程毒箭）、`bandit_king` 灾厄匪王（卫道士斧王）、`nether_warlord` 下界狂战（猪灵蛮兵重甲斧）、`drowned_general` 深海统领（溺尸三叉戟）、`lava_tyrant` 熔岩暴君（僵尸疣猪兽高血近战）、`husk_pharaoh` 荒漠法老（尸壳金甲）、`spider_queen` 蜘蛛女王（高速蛛后）、`skeleton_king` 骷髅王（骷髅弓手）、`zombie_lancer` 僵尸骑士·长枪统领（僵尸骑僵尸马，附魔三叉戟长枪）、`spider_jockey` 蜘蛛骑手·骷髅射手（骷髅骑蜘蛛，附魔弓）、`skeleton_cavalry` 骷髅骑兵·幽灵战马（骷髅骑骷髅马，附魔弓）、`wither_cavalry` 凋灵骑士·亡灵战马（凋灵骷髅骑骷髅马，附魔剑与钻甲）；骑乘组合采用“主骑手 Boss 血条/属性 + 独立血量坐骑”结构，通过 `world.entities.mount`（`/ride mount`）挂载，击杀主骑手或坐骑后按剩余单位继续/结束战斗，清理时同时移除骑手与坐骑标签；各模板的武器与盔甲按定位配置原版附魔组件（锋利、保护、力量、耐久、无限等）；面板可选指定模板或随机，每日定时从模板池随机；新增配置 `worldBossPresetPool` 可裁剪启用池；
+  - **安全生成与展示**：在指定玩家附近 10~24 格寻找安全地表（空气/实体空间/非树叶流体岩浆仙人掌岩浆块细雪甜浆果丛/无火，最多 4 次重试），并限制与玩家垂直距离（`worldBossMaxVerticalDistance`，默认 32 格，防地下玩家生成在头顶远处）；生成后全服广播「在玩家 XXX 附近生成」与精确 `X/Y/Z` 坐标、维度、限时；强制施加 `minecraft:glowing` 药水效果（`max(3600秒, 限时+1800秒)`，默认 3600 秒）并保留发光 NBT；
+  - **战斗与伤害归因**：新增 `worldBossMinDamagePercent`（默认 2%）有效伤害门槛；伤害按每秒玩家 `damage_dealt` 增量 + Boss 实际掉血（0.1 点血 = 1 原始分）+ 同维度/战斗半径（`worldBossCombatRadius`，默认 64 格）过滤 + `pendingLoss/pendingDamage` 缓冲按 Boss 掉血比例归因，防止远处刷怪/其他实体刷排名；同伤害并列同一名次（competition ranking）；
+  - **奖励幂等与离线补发**：击杀后先写入 `worldBoss.pendingRewards`（按 `fightId:玩家` 去重）落盘，在线玩家立即发放，离线玩家重新上线/周期任务补发，失败保留重试；发放后更新 `world_boss_kills / world_boss_damage`；新增「补发待发奖励」面板动作；
+  - **强度平衡与定位**：10 种模板按难度分级并给出建议人数与预计时长：`simple` 蜘蛛女王/骷髅王/荒漠法老（1~2 人，1~3 分钟）、`普通` 深渊领主/霜冻女王/瘟疫祭司/深海统领（2~4 人，2~4 分钟）、`困难` 灾厄匪王/下界狂战（2~4 人，2~5 分钟）、`极难` 熔岩暴君（3~5 人，3~6 分钟）；下调默认深渊领主血量/攻击/护甲并改为钻石甲+下界合金剑，避免高护甲叠加导致「打不动/没威胁」；面板模板下拉直接显示难度、建议人数、血量与预计时长；
+  - **主世界限制与白天燃烧修复**：世界 Boss **只能生成在主世界**：目标玩家在下界/末地时直接拒绝并提示，未指定玩家时自动从主世界在线玩家中挑选；面板玩家下拉只列出主世界在线玩家；所有模板统一附加长时 `minecraft:glowing` 与 `minecraft:fire_resistance`，防止亡灵/僵尸类在白天、火焰或岩浆中掉血；猪灵蛮兵模板写入 `IsImmuneToZombification:1b`（`world.entities.spawn` 新增 `noZombification` 选项），避免主世界变成僵尸猪人；
+  - **战利品设置与展示**：新增 `worldBossBonusLoot`（格式 `名次:物品ID:数量`，支持 `default`，默认 `1:minecraft:diamond:2,2:minecraft:diamond:1,3:minecraft:golden_apple:2,default:minecraft:golden_apple:1`），按伤害排名在货币奖励外额外发放物品；Boss 本体原版掉落仍始终清空（`DeathLootTable:"minecraft:empty"` + 0 掉落概率）；离线补发队列同时支持货币与物品两类条目；面板状态新增「货币奖励」「额外战利品」「生成限制」三项，明确展示完整战利品规则；
+  - **修复远程伤害不计入导致 Boss 击杀无奖励**：原版 `minecraft.custom:minecraft.damage_dealt` 只记录近战攻击，弓箭/三叉戟/药水等远程伤害不计分，导致使用弓击杀 Boss 时 `totalDamage=0 / participants=[]` 被判定未达门槛；新增配套服务端 Fabric 扩展模组 **4YBossTracker**（`4YBossTracker-1.0.0+26.4.jar`）：监听 `pg_worldboss` 实际掉血（`ALLOW_DAMAGE` 记录扣血前血量 + `AFTER_DAMAGE/AFTER_DEATH` 计算实际伤害，支持近战、弓箭/弹射物、三叉戟等），按玩家写入 `pg_wbdmg` 计分板（0.1 点血为单位），启动时创建 `pg_wbtrack`/`#ready=1` 供卷轴自动识别；卷轴检测到扩展时自动改用 `dummy` 目标，未安装时回退旧版 `damage_dealt` 并在面板提示；面板新增「伤害统计」状态显示当前统计模式；
+  - **为全部 14 种模板加入 Boss 技能（每个 2~3 个）**：技能覆盖玩家减益（缓慢/虚弱/中毒/凋零/失明/饥饿/疲劳/漂浮）、自身增益（抗性/再生/速度/力量）与召唤仆从（带 `pg_worldboss_minion` 标签并战斗结束统一清理）；按模板每 14~28 秒施放，首次延迟 4~12 秒，施放时全服播报「[世界Boss技能]…」；新增 Bridge 能力与 API `world.entities.effect`（对实体施加药水效果，支持 `seconds/amplifier/hideParticles/dimension`）；面板状态展示当前模板技能列表；
+  - **修复重启后每周/赛季任务、成就、称号重复发奖与重复提示**：新增独立持久化的通知/发奖幂等账本 `notify_ledger_v1`（存于卷轴 `storage`，与共享玩家档案相互校验并自动恢复丢失字段），成就/称号/每周/赛季/每日任务在发奖与提示前同时查询账本，避免服务器或面板重启后再次触发“已获得/已解锁”提示与重复发放；
+  - **重做全部 14 种 Boss 技能并修复仆从生成**：每个模板固定 3 个技能（范围重击/控制持续伤害/强化召唤），新增 `players.damage` Bridge 能力与 API（`/damage`）让技能造成真实魔法伤害，施放时对附近玩家显示标题预警与专属音效并全服播报；每个仆从使用唯一 tag 首位确保兼容层精确定位新实体，所有仆从都能正确获得武器/盔甲/属性；召唤位置改用 `world.terrain.findSurface(requireSafe)` 寻找安全地表，修复骷髅仆从卡在方块里、无武器的问题；Boss 与仆从写入 `followRange` 属性（默认 128/96 格，可配置 `worldBossFollowRange / worldBossMinionFollowRange`），大幅提高索敌距离防止远程无伤放风筝；
+  - **清除 `player-growth` 全部风险扫描告警**：`lib/core.js` / `lib/stats.js` 改用 `scroll.files.readPackage / readInstance` 与受控缓存读取实例统计/配置，移除直接 `fs` 与 `process.cwd()`；`lib/boss.js` / `lib/main.js` 移除原生 `setTimeout`，统一改用 `scroll.schedule / scroll.scheduleOnce`；静态风险扫描结果为 0 告警；
+  - **修复世界 Boss 仆从上限、误判击杀、清理残留与阳光行为（player-growth 2.5.2 + 4YBossTracker 1.1.0）**：新增 `worldBossMaxMinions`（默认 4）仆从总上限，达到上限时召唤技能直接跳过（不广播、不显示标题、不进入冷却），仆从减少后立即恢复；Boss 查询连续 3 次确认消失（或 2 次确认血量≤0）才判定击杀，避免玩家阵亡/区块卸载造成的瞬时查询失败误报“Boss 已被击败”并错发奖励；战斗期间持续强制加载 Boss 周围 3×3 区块并持久化记录所有自建强加载区块，Boss 移动时跟随加载、结算时先清理全部 Boss/坐骑/仆从（`pg_worldboss*` 标签）再统一释放全部自建区块；4YBossTracker 升级至 1.1.0，新增 Mixin 禁止带 `pg_worldboss` / `pg_worldboss_part` / `pg_worldboss_minion` 标签的实体在阳光下点燃或触发原版躲避阳光 AI（不再跑去水边/树荫）；同时所有亡灵类 Boss/仆从自动佩戴 `unbreakable={}` 不可破坏头盔（缺省铁头盔，已有头盔追加不可破坏组件），从原版机制上彻底防阳光灼烧与躲避阳光；
+  - **玩家管理改为全部历史玩家列表（在线优先）+ 原版统计信息**：新增 `GET /api/server/players` 合并 `usercache.json`、`playerdata`、`stats` 目录（含外置/离线 UUID），按在线优先、最近活动时间倒序返回，支持搜索；在线玩家与离线玩家显示不同操作菜单（离线隐藏传送/给予/效果/经验/标题/私聊/清背包/击杀/重置出生点/踢出等，仅保留查看背包/查看统计/白名单/OP/封禁/封禁IP 等离线可用操作）；新增 `GET /api/server/player-stats/:name` 读取原版 `world/players/stats/<uuid>.json`，玩家管理新增统计弹窗（常规/挖掘/击杀/被击杀/合成/使用/拾取/丢弃/损坏分类、搜索、游戏时长/移动距离/挖掘/击杀/死亡/合成/伤害摘要，物品图标与中英文名称映射）；
+  - **修复控制台每 20 秒刷屏 `RPC Connection #1: Save everything...`**：根因是 `player-growth` 每 20 秒轮询调用 `flushStatsForQuests()` 触发 `scroll.server.save(false)`（MSMP `minecraft:server/save` 打印内部 RPC 存档日志）；现后台 20 秒轮询改为 `flushStatsForQuests({ save: false })` 仅刷新已落盘统计文件，玩家主动查看统计/任务时按 60 秒节流保存一次；同时在卷轴控制台输出过滤中隐藏 `RPC Connection #...: Save everything...` 内部 RPC 存档日志（原始日志文件与服务端事件不受影响）；`player-growth` 版本 2.5.3；
+  - **缩小背包弹窗并适配移动端**：背包弹窗最大宽度从 800px 收窄为 540px、去掉多余 modal-lg 空白；桌面端网格最大 500px 居中；新增 ≤640px 移动端媒体查询（弹窗宽度自适应、内容可滚动、盔甲/模型/副手紧凑排列、右上信息区转为 2 列网格、物品图标与方块随格子缩小、悬浮提示限制视口宽度）；
+  - **背包界面进一步 MC 化**：移除「装备/副手」文字标签，四个盔甲槽竖排在左、3D 玩家模型居中、副手槽移至模型右侧；右上角信息区显示生命值、饥饿值、上次退出/保存坐标（含维度）与上次活跃时间（在线通过 RCON `Pos/Health/foodLevel/Dimension` 实时读取，离线从 playerdata 解析）；背包/快捷栏网格限制最大宽度并放大物品图标、缩小格子间隙；
+  - **背包界面布局调整**：参照 MC 生存背包布局，四个盔甲槽改为竖向排布（头盔/胸甲/护腿/靴子），副手槽紧邻盔甲列，3D 玩家模型位于其右侧，主背包 3×9 与快捷栏 1×9 保持下方排列；
+  - **头像改为由真实皮肤裁剪生成**：`/api/avatar` 优先从已解析的真实皮肤裁剪头部正面（含帽子层/头饰层）生成头像，避免 LittleSkin/代理返回默认 Steve 头像；头像缓存版本升级 `v5`，完整皮肤不可用时才回退外部头像源；修正鼠标悬浮提示使用真实气泡尺寸定位；3D 模型改为行走+缓慢旋转；盾牌替换为本地原版图标；修复 64×32 旧皮肤贴图纵向拉伸；皮肤解析顺序调整为 官方接口（Mojang profile/textures）→ 官方接口代理节点（Crafthead/Minotar/MC-Heads/Crafatar）→ LittleSkin；通过 18 张原版默认皮肤的原始 RGBA 像素 SHA-256 识别并拒绝默认 Steve/Alex 皮肤，避免把 200 默认皮肤当作玩家皮肤；头像响应把 WebP 转 PNG 并升级 `v4` 缓存；64×32 旧版皮肤按 96px 纹理高度渲染修复比例错位；3D 玩家模型改为边缓慢旋转边行走；盾牌图标替换为用户提供的原版盾牌图片；物品悬浮提示按实际气泡尺寸定位在鼠标旁并自动翻转/贴边，不再固定按估算高度跳到远处；
+  - **修复皮肤/3D 模型与物品渲染**：玩家皮肤解析加入 LittleSkin 传统皮肤 API（`/skin/<name>.png`，外置登录离线玩家优先）+ Minotar/Crafthead/MC-Heads/Crafatar 并行，并增加磁盘缓存与失败短缓存；头像缓存升级 `v4` 解决旧缓存导致的头像加载异常，皮肤 404 时用玩家头像覆盖默认皮肤头部正面兜底；3D 玩家模型由旋转改为固定 3/4 视角的行走动画（手臂/腿部交替摆动 + 身体起伏），不再在悬浮时突变朝向；方块 3D 渲染严格限定为 `building_blocks` 中的完整立方体，排除台阶/楼梯/栅栏/门/火把/铁砧/机械等非立方体（火把、活塞等恢复正常 2D 图标）；盾牌使用内联 SVG 盾牌图标修复副手白色方块显示；
+  - **玩家背包查看 3D/悬浮提示增强（纯原版，无需模组）**：物品悬浮改为 MC 风格气泡框，显示物品名称/ID、附魔（中英文名称 + 罗马数字等级）、属性修饰符、药水与自定义效果、食物属性、耐久/不可破坏、Lore 与数量槽位；在线/离线解析均补充 `lore / attributes / potion / food / maxDamage / unbreakable / rarity / dyedColor` 等组件；背包弹窗新增 CSS 3D 玩家皮肤模型（`/api/player-skin/:name` 获取完整 64×64 皮肤，支持正版 UUID/外部皮肤源并带本地默认 Steve/Alex 皮肤兜底，无皮肤也能展示 3D 模型），方块类物品改为 CSS 3D 六面体渲染并带明暗面与悬浮旋转，非方块物品增加 3D 倾斜/悬浮动画；
+  - **玩家背包查看改为在线实时 RCON 读取（纯原版，无需模组）**：`GET /api/server/player-inventory/:name` 优先对在线玩家通过 RCON 执行 `data get entity <玩家> Inventory`、`equipment`、`SelectedItemSlot`，解析 26.x SNBT（含 item components / 附魔 / 自定义名称）并实时返回背包、快捷栏、盔甲栏和副手；离线或 RCON 不可用时自动回退读取 `playerdata/*.dat` 存档；玩家管理界面恢复「查看背包」弹窗，显示在线/存档状态、主背包 27 格、快捷栏 9 格（高亮当前选中槽位）、盔甲 4 格与副手；新增 `player-inventory-live.js`（受控 RCON 连接 + SNBT 解析，长响应按 4096 字符分片重组并限制响应大小）；
+  - **安全与稳定性**：默认禁止高破坏/高危险实体类型（wither/ender_dragon/warden/ravager/creeper/ghast/enderman 等，需显式开启 `worldBossAllowDangerousTypes`）；Boss 原版掉落清除（`clearDrops`）防止刷下界合金装备；`starting` 互斥锁防止并发双开；`stop` 在生成中拒绝；卷轴禁用/卸载与服务器停止时清理 Boss/BossBar；只释放本模块新开的 `forceload` 区块（`isForceLoaded` 保护既有预加载区块）；全部离线立即结束，战斗维度连续 60 秒无玩家自动结束；保留 600 秒默认限时并增加 60/10 秒倒计时预警；每日定时新增 `worldBossScheduleWindowMinutes`（默认 10 分钟宽限窗口）防卡顿/重启错过；
+  - **付费自定义称号**：`!title custom <文字>` 弹出 16 色颜色选择界面（点击颜色才扣费，关闭不扣费）或 `!title custom <文字> <颜色ID>` 直接设置；默认 **32 个绿宝石**（`customTitleCost`）每次设置/修改计费；文字上限 **20 个字符宽度**（中文/全角/emoji 算 2，其它算 1，`customTitleMaxWidth`）；过滤 `§` 等控制字符与括号；禁止使用现有 24 个成就称号名称/ID（大小写不敏感）及保留字；称号列表新增「自定义称号…」「换自定义颜色」「佩戴自定义称号」；扣除复用集市并发锁与失败保护；自定义称号按玩家区分队伍名并持久化，离线重进自动恢复；新增 `customTitleEnabled / customTitleCost / customTitleMaxWidth` 配置；
+  - 修复成长中心多处细节并补充 `worldBoss*` 共 28 项配置及 `service / players.count_item / players.remove_item / world.*` 等可选能力声明。
+
+- **玩家互助传送卷轴（player-teleport 2.1.1）原生 Dialog 图形界面**
+  - `!tp` 无参数打开玩家选择界面（在线玩家按钮、分页每页 7 人、刷新、收到的请求入口），点击玩家直接发送请求；
+  - 收到请求自动弹出审核界面（显示请求者、剩余有效期，最多同屏 6 条，逐条同意/拒绝），仍保留 `!apply / !deny` 与无 Dialog 环境聊天回退；
+  - 使用独立 `pt_ui` trigger 目标 + 1 秒轮询，点击后重置并重新 `enable` 防止同窗口后续点击失效；
+  - 修复点击玩家后选择界面反复重开的问题（点击后仅关闭并聊天提示「请求已发送，等待对方同意」）；同意/拒绝后仅当还有剩余请求才重开审核界面；
+  - 传送失败恢复未过期请求允许重试；`!deny` 清理过期请求；离线清理请求与界面状态；新增 `enableUi` 配置及 `ui.dialog / scoreboard.read / scoreboard.write` 可选能力。
+
+- **其他官方卷轴巡检与修复**
+  - `auto-saver`（2.0.2）：修复 `server.save()` 返回 `false`/失败/正在存档仍误报存档成功；通知失败不再误判存档失败；`!save` 失败解除冷却并返回原因；补充 `messages.sound / players.list` 可选能力；
+  - `fast-sleep`（2.0.1）：修复上床事件能力误用（改为 `events.player.bed_events`）并补入 optional；修复 `enableChatCommand=false` 仍响应命令；修复「!sleep 加速」仅改展示变量未实际缩短倒计时；`instant` 模式跳过倒计时；缺少时间能力明确提示；卸载等待取消不空转；
+  - `safe-world`（2.0.1）：修复 26.x `fire_spread_radius_around_player` 数值 `0` 未显示为禁止的问题；兼容新旧规则名与布尔/数字/字符串解析；补充 `events.server.start / messages.sound`；进服提示/命令消息异常隔离；
+  - `health-guardian`（2.0.1）：在线同步清理离线残留会话；保留 5 分钟重连宽限并修复存储合并丢失；单个提醒失败不中断整轮；增强存储/异常健壮性；
+  - `auto-announcer`（2.0.1）：轮播索引/间隔校验；非法 `broadcastMode` 回退 `both`；进服延迟退出不抛错；发送失败不中断轮播；`!rules`/进服提示安全化；
+  - `auto-cleaner`（2.0.1）：预警/清理/通知分阶段异常隔离；服务器未就绪/卸载取消不再产生未处理异常；
+  - `player-teleport`（2.0.1）：传送失败恢复未过期请求；`!deny` 清过期；过期清理定时器返回 Promise；
+  - 复核 `death-coords 2.0.2` 与 `welcome-scroll 2.0.0` 无新的功能性问题。
+
+- **测试与文档**
+  - 新增/扩展测试：M4 采样器谓词与维度谓词文件断言；M15 世界接口（clearDrops / includePos / requireSafe / isForceLoaded / mount / players.damage 等，16 项）；M16 自定义称号与通知幂等账本（8 项）；M17 世界BOSS（面板服务、安全生成、发光、掉落清理、force、预加载区块保护、预设池、骑乘组合/附魔、技能与精准统计模式、仆从唯一标签/装备/安全落点/索敌/遮阳帽、仆从上限跳过、击杀确认、移动区块跟踪与释放、零风险扫描、主世界限制、并发锁、伤害归因/并列/离线补发，16 项）；M12 改为通过通用面板服务开启并校验广播/发光；
+  - 全套卷轴测试共 **168 项全部通过**；
+  - `docs/scrolls-guide` 新增通用卷轴操作面板协议与世界 Boss/扩展 API 文档章节；`types/scroll-api.d.ts` 同步更新。
+
 ## [3.1.0] - 2026-12-29
 
 - **版本更新：由 `3.0.0` 提升至 `3.1.0`（小版本）**

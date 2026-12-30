@@ -95,7 +95,7 @@ export default {
             const cleanName = encodeURIComponent(name);
             const sz = size.value || 64;
             candidateList.value = [
-                `/api/avatar?player=${cleanName}&size=${sz}&v=3`,
+                `/api/avatar?player=${cleanName}&size=${sz}&v=5`,
                 defaultSvg.value
             ];
             sourceIndex.value = 0;

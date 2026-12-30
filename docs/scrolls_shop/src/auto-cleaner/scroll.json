@@ -1,7 +1,7 @@
 {
     "id": "auto-cleaner",
     "name": "智能扫地姬",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "author": "4YStudio",
     "description": "定期清理地面掉落物以优化服务端流畅度，清理前全服倒计时广播预警，避免玩家误删贵重物品。",
     "icon": "fa-broom",

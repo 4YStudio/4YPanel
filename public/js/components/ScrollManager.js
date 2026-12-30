@@ -1,4 +1,4 @@
-import { ref, reactive, onMounted, computed, watch, nextTick } from '/js/vue.esm-browser.js';
+import { ref, reactive, onMounted, onUnmounted, computed, watch, nextTick } from '/js/vue.esm-browser.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
 import { showToast, openModal } from '../utils.js';
@@ -115,6 +115,9 @@ export default {
                                         <!-- 动作按钮层 (悬停时滑升显示) -->
                                         <div class="card-action-view w-100 h-100 d-flex align-items-center justify-content-end">
                                             <div class="d-flex gap-2 align-items-center">
+                                                <button v-if="scroll.hasPanel" class="btn btn-sm btn-outline-primary px-2 py-0" @click="openScrollPanel(scroll)" style="font-size: 0.72rem; border-radius: 8px;" title="卷轴操作面板">
+                                                    <i class="fa-solid fa-sliders"></i>
+                                                </button>
                                                 <button v-if="hasConfigSchema(scroll)" class="btn btn-sm btn-outline-info px-2 py-0" @click="openConfigModal(scroll)" style="font-size: 0.72rem; border-radius: 8px;" :title="$t('scrolls.settings') || '配置'">
                                                     <i class="fa-solid fa-gear"></i>
                                                 </button>
@@ -143,6 +146,76 @@ export default {
                 </div>
             </div>
         </div>
+
+        <!-- 通用卷轴操作面板：完全由卷轴 getPanel 描述驱动，面板不硬编码任何具体卷轴业务 -->
+        <Teleport to="body">
+            <Transition name="modal-fade">
+                <div v-if="showPanelModal" class="modal fade show" style="display: block; z-index: 1050;">
+                    <div class="modal-backdrop fade show" @click="closePanelModal" style="z-index: -1;"></div>
+                    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable my-3 mx-auto px-2 px-md-0" style="max-width: 720px;">
+                        <div class="modal-content border-0 shadow-lg overflow-hidden" style="border-radius: 20px; background-color: var(--c-surface); color: var(--c-text-primary);">
+                            <div class="modal-header border-0 pb-0 pt-3 pt-md-4 px-3 px-md-4">
+                                <h5 class="modal-title fw-bold d-flex align-items-center">
+                                    <i class="fa-solid me-2" :class="(panelData && panelData.icon) || 'fa-sliders'" style="color: #8b5cf6 !important;"></i>
+                                    <span>{{ (panelData && panelData.title) || (panelScroll && localize(panelScroll.name)) || '卷轴操作面板' }}</span>
+                                </h5>
+                                <button type="button" class="btn-close" @click="closePanelModal"></button>
+                            </div>
+                            <div class="modal-body px-3 px-md-4 py-3 py-md-4">
+                                <div v-if="panelLoading" class="text-center py-4">
+                                    <div class="spinner-border text-primary" role="status"></div>
+                                    <div class="text-muted mt-2 small">加载操作面板...</div>
+                                </div>
+                                <template v-else-if="panelData">
+                                    <p v-if="panelData.subtitle" class="text-muted small mb-3">{{ panelData.subtitle }}</p>
+                                    <div v-if="panelData.status && panelData.status.length" class="row g-2 mb-3">
+                                        <div v-for="(item, idx) in panelData.status" :key="idx" class="col-sm-6">
+                                            <div class="p-2 rounded-3 d-flex justify-content-between align-items-center gap-2 h-100" style="background: var(--c-surface-elevated, rgba(0,0,0,0.04)); border: 1px solid var(--c-border, #ddd);">
+                                                <span class="text-muted small flex-shrink-0">{{ item.label }}</span>
+                                                <span class="small fw-medium text-end" :class="[item.mono ? 'font-monospace' : '', panelValueClass(item.tone)]" style="white-space: pre-wrap; word-break: break-word;">{{ item.value }}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div v-if="panelData.fields && panelData.fields.length" class="mb-3 d-flex flex-column gap-2">
+                                        <template v-for="field in panelData.fields" :key="field.key">
+                                            <div v-if="field.type === 'boolean'" class="form-check">
+                                                <input class="form-check-input" type="checkbox" :id="'scroll-panel-' + field.key" v-model="panelValues[field.key]" :disabled="field.disabled || panelBusy">
+                                                <label class="form-check-label small" :for="'scroll-panel-' + field.key">{{ field.label }}</label>
+                                                <div v-if="field.help" class="form-text">{{ field.help }}</div>
+                                            </div>
+                                            <div v-else-if="field.type === 'select'">
+                                                <label class="form-label small fw-medium mb-1">{{ field.label }}</label>
+                                                <select class="form-select form-select-sm" v-model="panelValues[field.key]" :disabled="field.disabled || panelBusy">
+                                                    <option v-for="opt in (field.options || [])" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                                                </select>
+                                                <div v-if="field.help" class="form-text">{{ field.help }}</div>
+                                            </div>
+                                            <div v-else>
+                                                <label class="form-label small fw-medium mb-1">{{ field.label }}</label>
+                                                <input class="form-control form-control-sm" :type="field.type === 'number' ? 'number' : 'text'" v-model="panelValues[field.key]" :disabled="field.disabled || panelBusy">
+                                                <div v-if="field.help" class="form-text">{{ field.help }}</div>
+                                            </div>
+                                        </template>
+                                    </div>
+                                    <div class="d-flex flex-wrap gap-2 pt-3 border-top">
+                                        <button v-for="action in (panelData.actions || [])" :key="action.id" type="button"
+                                                class="btn btn-sm px-3" :class="'btn-' + (action.style || 'primary')"
+                                                :disabled="panelBusy || action.disabled" :title="action.tooltip || ''"
+                                                @click="invokePanelAction(action)">
+                                            <i v-if="action.icon" class="fa-solid me-1" :class="action.icon"></i>{{ action.label }}
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary px-3 ms-auto" @click="loadScrollPanel(false)" :disabled="panelBusy || panelLoading">
+                                            <i class="fa-solid fa-rotate me-1"></i>刷新
+                                        </button>
+                                    </div>
+                                </template>
+                                <div v-else class="text-muted small">该卷轴暂未提供操作面板。</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </Transition>
+        </Teleport>
 
         <!-- 模态框: 安装卷轴 (免责协议 -> 上传解析 -> 预览确认) -->
         <Teleport to="body">
@@ -592,6 +665,15 @@ export default {
         const scrolls = ref([]);
         const toggling = ref(null);
 
+        // 通用卷轴操作面板（由卷轴服务返回描述，面板不做任何具体卷轴硬编码）
+        const showPanelModal = ref(false);
+        const panelScroll = ref(null);
+        const panelData = ref(null);
+        const panelLoading = ref(false);
+        const panelBusy = ref(false);
+        const panelValues = reactive({});
+        let panelTimer = null;
+
         // 安装弹窗
         const showInstallModal = ref(false);
         const installFileInput = ref(null);
@@ -783,6 +865,101 @@ export default {
             }
         };
 
+        const panelValueClass = (tone) => {
+            if (tone === 'danger') return 'text-danger fw-bold';
+            if (tone === 'warning') return 'text-warning fw-bold';
+            if (tone === 'success') return 'text-success fw-bold';
+            return '';
+        };
+
+        const stopPanelTimer = () => {
+            if (panelTimer) { clearInterval(panelTimer); panelTimer = null; }
+        };
+
+        const schedulePanelTimer = () => {
+            stopPanelTimer();
+            const ms = Number(panelData.value && panelData.value.refreshMs);
+            if (showPanelModal.value && Number.isFinite(ms) && ms >= 1000) {
+                panelTimer = setInterval(() => { loadScrollPanel(true); }, Math.min(60000, ms));
+            }
+        };
+
+        const syncPanelValues = (panel) => {
+            const fields = (panel && Array.isArray(panel.fields)) ? panel.fields : [];
+            const keys = new Set(fields.map(f => f.key));
+            for (const key of Object.keys(panelValues)) {
+                if (!keys.has(key)) delete panelValues[key];
+            }
+            for (const field of fields) {
+                const has = Object.prototype.hasOwnProperty.call(panelValues, field.key);
+                if (!has) {
+                    panelValues[field.key] = field.default !== undefined ? field.default : (field.type === 'boolean' ? false : '');
+                } else if (field.type === 'select' && Array.isArray(field.options)) {
+                    const on = field.options.some(o => o.value === panelValues[field.key]);
+                    if (!on) panelValues[field.key] = field.default !== undefined ? field.default : (field.options[0] ? field.options[0].value : '');
+                }
+            }
+        };
+
+        const loadScrollPanel = async (silent = false) => {
+            if (!panelScroll.value) return;
+            if (!silent) panelLoading.value = true;
+            try {
+                const res = await api.get('/api/scrolls/' + panelScroll.value.id + '/panel');
+                panelData.value = res.data && res.data.panel ? res.data.panel : null;
+                syncPanelValues(panelData.value);
+                schedulePanelTimer();
+            } catch (err) {
+                if (!silent) {
+                    showToast(err.response?.data?.error || '加载卷轴操作面板失败', 'error');
+                    closePanelModal();
+                }
+            } finally {
+                if (!silent) panelLoading.value = false;
+            }
+        };
+
+        const openScrollPanel = async (scroll) => {
+            panelScroll.value = scroll;
+            panelData.value = null;
+            Object.keys(panelValues).forEach(k => delete panelValues[k]);
+            showPanelModal.value = true;
+            await loadScrollPanel(false);
+        };
+
+        const closePanelModal = () => {
+            stopPanelTimer();
+            showPanelModal.value = false;
+            panelScroll.value = null;
+            panelData.value = null;
+            Object.keys(panelValues).forEach(k => delete panelValues[k]);
+        };
+
+        const invokePanelAction = async (action) => {
+            if (!panelScroll.value || !action || panelBusy.value) return;
+            if (action.confirm && !window.confirm(action.confirm)) return;
+            panelBusy.value = true;
+            try {
+                const res = await api.post('/api/scrolls/' + panelScroll.value.id + '/panel/' + action.id, {
+                    values: { ...panelValues }
+                });
+                if (res.data && res.data.panel) {
+                    panelData.value = res.data.panel;
+                    syncPanelValues(panelData.value);
+                }
+                if (res.data && res.data.success !== false) {
+                    showToast(res.data.message || '操作成功', 'success');
+                } else {
+                    showToast((res.data && res.data.error) || '操作失败', 'error');
+                }
+                schedulePanelTimer();
+            } catch (err) {
+                showToast(err.response?.data?.error || '操作失败', 'error');
+            } finally {
+                panelBusy.value = false;
+            }
+        };
+
         const toggleScroll = async (scroll) => {
             const original = scroll.enabled;
             scroll.enabled = !original;
@@ -792,6 +969,7 @@ export default {
                 scroll.enabled = res.data.enabled;
                 scroll.active = res.data.enabled;
                 showToast((scroll.enabled ? '已启用' : '已禁用') + '卷轴「' + localize(scroll.name) + '」', 'success');
+                fetchScrolls();
             } catch (err) {
                 scroll.enabled = original;
                 showToast(err.response?.data?.error || '切换状态失败', 'error');
@@ -964,11 +1142,16 @@ export default {
         });
 
         watch(() => store.currentInstanceId, (newId) => {
-            if (newId) fetchScrolls();
+            if (newId) {
+                fetchScrolls();
+            }
         });
 
         onMounted(() => {
             fetchScrolls();
+        });
+        onUnmounted(() => {
+            stopPanelTimer();
         });
 
         return {
@@ -976,6 +1159,18 @@ export default {
             scrolls,
             mobileToolbarOpen,
             toggling,
+            // 通用卷轴操作面板
+            showPanelModal,
+            panelScroll,
+            panelData,
+            panelLoading,
+            panelBusy,
+            panelValues,
+            panelValueClass,
+            openScrollPanel,
+            closePanelModal,
+            loadScrollPanel,
+            invokePanelAction,
             localize,
             formatVersion,
             compareVersions,

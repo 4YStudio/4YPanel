@@ -14,7 +14,12 @@ module.exports = (ctx) => {
     const BOUNTY_DAILY_LIMIT = ctx.BOUNTY_DAILY_LIMIT;
     const BOUNTY_ENABLED = ctx.BOUNTY_ENABLED;
     const CURRENCY_LABEL = ctx.CURRENCY_LABEL;
+    const CUSTOM_COLORS = ctx.CUSTOM_COLORS || [];
+    const CUSTOM_TITLE_ENABLED = ctx.CUSTOM_TITLE_ENABLED !== false;
     const DIALOG_SUPPORTED = ctx.DIALOG_SUPPORTED;
+    const commitCustomTitle = ctx.commitCustomTitle;
+    const customTitleFromProfile = ctx.customTitleFromProfile;
+    const handleCustomTitle = ctx.handleCustomTitle;
     const LEADER_DIALOG_KEYS = ctx.LEADER_DIALOG_KEYS;
     const ONLINE_REWARD_MAX = ctx.ONLINE_REWARD_MAX;
     const QUESTS = ctx.QUESTS;
@@ -97,7 +102,7 @@ module.exports = (ctx) => {
         const newTitles = await unlockTitles(player, { notify: false });
         const profile = getProfile(player);
         const shared = getShared(player);
-        const activeTitle = titleById(shared.activeTitle);
+        const activeTitle = titleById(shared.activeTitle, shared);
         const dailyKeys = getDailyQuestKeys(dateKey());
         const dailyChallenge = getDailyChallengeForDay(dateKey(), dailyKeys);
         const dailyClaimed = shared.quest_claimed || {};
@@ -518,6 +523,23 @@ module.exports = (ctx) => {
                 if (owned.includes(title.id)) await applyTitle(name, title, { silent: true });
             }
             return await showTitles(name);
+        }
+        if (n === 134) {
+            // 佩戴自定义称号
+            const custom = customTitleFromProfile(getShared(name));
+            if (custom) await applyTitle(name, custom, { silent: true });
+            return await showTitles(name);
+        }
+        if (n === 135) {
+            // 保留当前文字，只弹出颜色选择（确认颜色时扣费）
+            const custom = customTitleFromProfile(getShared(name));
+            if (custom && typeof handleCustomTitle === 'function') await handleCustomTitle(name, [custom.name]);
+            return;
+        }
+        if (n >= 160 && n < 160 + CUSTOM_COLORS.length) {
+            const color = CUSTOM_COLORS[n - 160];
+            if (color) await commitCustomTitle(name, color.id);
+            return;
         }
         if (n >= 140 && n < 140 + ACHIEVEMENT_CATEGORY_ORDER.length) {
             const cat = ACHIEVEMENT_CATEGORY_ORDER[n - 140];

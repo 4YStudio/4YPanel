@@ -43,6 +43,8 @@ module.exports = (ctx) => {
     const reply = ctx.reply;
     const replyLines = ctx.replyLines;
     const saveShared = ctx.saveShared;
+    const ledgerClaimedMap = ctx.ledgerClaimedMap;
+    const ledgerSaveClaimed = ctx.ledgerSaveClaimed;
     const syncPlayerStats = ctx.syncPlayerStats;
     const { scroll } = ctx;
     const seasonKey = ctx.seasonKey;
@@ -117,6 +119,11 @@ module.exports = (ctx) => {
         const keys = getDailyQuestKeys(dayKey);
         const challenge = getDailyChallengeForDay(dayKey, keys);
         const claimed = { ...(qp.quest_claimed || {}) };
+        const ledgerDaily = typeof ledgerClaimedMap === 'function' ? (ledgerClaimedMap(player, 'daily', dayKey) || {}) : {};
+        let restoredDaily = false;
+        for (const k of Object.keys(ledgerDaily)) {
+            if (ledgerDaily[k] && !claimed[k]) { claimed[k] = true; restoredDaily = true; }
+        }
         const completed = [];
         const canClaim = isPlayerOnline(player) && (AUTO_CLAIM || forceClaim);
         if (canClaim) {
@@ -145,12 +152,17 @@ module.exports = (ctx) => {
                 }
             }
         }
+        const ledgerDailyMissing = Object.keys(claimed).some(k => claimed[k] && !ledgerDaily[k]);
         let newAchievements = [];
+        if (completed.length || restoredDaily) {
+            const patch = { quest_claimed: claimed };
+            if (completed.length) patch.quests_completed_total = (Number(qp.quests_completed_total) || 0) + completed.length;
+            saveShared(player, patch);
+        }
+        if (typeof ledgerSaveClaimed === 'function' && (completed.length || restoredDaily || ledgerDailyMissing)) {
+            ledgerSaveClaimed(player, 'daily', dayKey, claimed);
+        }
         if (completed.length) {
-            saveShared(player, {
-                quest_claimed: claimed,
-                quests_completed_total: (Number(qp.quests_completed_total) || 0) + completed.length
-            });
             if (notify) {
                 for (const { q, kind } of completed) {
                     const tag = kind === 'challenge' ? '每日挑战' : '每日任务';
@@ -235,6 +247,20 @@ module.exports = (ctx) => {
         };
         const weekClaimed = { ...(shared.week_claimed || {}) };
         const seasonClaimed = { ...(shared.season_claimed || {}) };
+        const wkNow = weekKey();
+        const skNow = seasonKey();
+        const ledgerWeek = (shared.week_key === wkNow && typeof ledgerClaimedMap === 'function')
+            ? (ledgerClaimedMap(player, 'week', wkNow) || {}) : {};
+        const ledgerSeason = (shared.season_key === skNow && typeof ledgerClaimedMap === 'function')
+            ? (ledgerClaimedMap(player, 'season', skNow) || {}) : {};
+        let restoredWeek = false;
+        let restoredSeason = false;
+        for (const k of Object.keys(ledgerWeek)) {
+            if (ledgerWeek[k] && !weekClaimed[k]) { weekClaimed[k] = true; restoredWeek = true; }
+        }
+        for (const k of Object.keys(ledgerSeason)) {
+            if (ledgerSeason[k] && !seasonClaimed[k]) { seasonClaimed[k] = true; restoredSeason = true; }
+        }
         const completed = [];
         const canClaim = isPlayerOnline(player) && (AUTO_CLAIM || forceClaim);
         if (canClaim && (scope === 'all' || scope === 'week')) {
@@ -278,12 +304,23 @@ module.exports = (ctx) => {
             season_activity: seasonActivity,
             last_seen_at: Date.now()
         };
-        if (completed.length) {
+        const restoredPeriod = restoredWeek || restoredSeason;
+        if (completed.length || restoredPeriod) {
             patch.week_claimed = weekClaimed;
             patch.season_claimed = seasonClaimed;
-            patch.quests_completed_total = (Number(shared.quests_completed_total) || 0) + completed.length;
+            if (completed.length) patch.quests_completed_total = (Number(shared.quests_completed_total) || 0) + completed.length;
         }
         saveShared(player, patch);
+        if (typeof ledgerSaveClaimed === 'function') {
+            const weekLedgerMissing = Object.keys(weekClaimed).some(k => weekClaimed[k] && !ledgerWeek[k]);
+            const seasonLedgerMissing = Object.keys(seasonClaimed).some(k => seasonClaimed[k] && !ledgerSeason[k]);
+            if (shared.week_key === wkNow && (restoredWeek || completed.some(c => c.kind === 'week') || weekLedgerMissing)) {
+                ledgerSaveClaimed(player, 'week', wkNow, weekClaimed);
+            }
+            if (shared.season_key === skNow && (restoredSeason || completed.some(c => c.kind === 'season') || seasonLedgerMissing)) {
+                ledgerSaveClaimed(player, 'season', skNow, seasonClaimed);
+            }
+        }
         let newAchievements = [];
         if (completed.length) {
             if (notify) {

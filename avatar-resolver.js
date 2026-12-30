@@ -9,8 +9,8 @@
  */
 const axios = require('axios');
 
-const AVATAR_CACHE_VERSION = 'v3';
-const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) 4YPanel-Avatar/3.1.0';
+const AVATAR_CACHE_VERSION = 'v5';
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) 4YPanel-Avatar/3.1.1';
 
 const _profileCache = new Map();   // name(lower) -> { status, uuid, ts }
 const _inFlight = new Map();       // `${name}_${size}` -> Promise<{data,mime,source}|null>
@@ -202,7 +202,9 @@ async function resolveAvatarImage(player, size) {
             let img = await raceImages(officialUrlsByUuid(profile.uuid, size), 3000, 'mojang');
             if (!img) img = await raceImages(officialUrlsByName(name, size), 2500, 'mojang-name');
             if (img) return img;
-            // 正版账号头像源全部失败时不回退到 LittleSkin（避免拿到无关皮肤），交由前端本地兜底
+            // 正版账号官方代理节点全部失败时，按顺序回退到 LittleSkin
+            const lsFallback = await lsPromise;
+            if (lsFallback) return lsFallback;
             return null;
         }
 

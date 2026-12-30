@@ -14,13 +14,15 @@ export type LocalizedString = string | { zh?: string; en?: string; [lang: string
 export type CapabilityId =
     // 玩家
     | 'players.list' | 'players.kick' | 'players.position' | 'players.stats'
-    | 'players.give' | 'players.teleport' | 'players.effect' | 'players.game_mode'
+    | 'players.give' | 'players.teleport' | 'players.effect' | 'players.damage' | 'players.game_mode'
     | 'players.health' | 'players.game_mode.read' | 'players.clear_inventory' | 'players.count_item' | 'players.remove_item'
     | 'players.food' | 'players.xp' | 'players.xp.add' | 'players.clear_effects' | 'players.spawnpoint'
     // 世界
     | 'world.time.get' | 'world.time.set' | 'world.time.add'
     | 'world.weather.get' | 'world.weather.set'
     | 'world.clear_items'
+    | 'world.entities.spawn' | 'world.entities.query' | 'world.entities.remove' | 'world.entities.mount' | 'world.entities.effect'
+    | 'world.chunks.forceload' | 'world.terrain.findSurface' | 'world.bossbar'
     | 'world.gamerules.get' | 'world.gamerules.set'
     | 'scoreboard.read' | 'scoreboard.write' | 'teams.write'
     // 服务器
@@ -208,6 +210,7 @@ export interface ScrollPlayersApi {
     teleport(player: string, destination: { x: number; y: number; z: number } | string): Promise<boolean>;
     kick(player: string, message?: string): Promise<boolean>;
     effect(player: string, effectId: string, options?: { seconds?: number; amplifier?: number; hideParticles?: boolean }): Promise<boolean>;
+    damage(player: string, amount: number, options?: { type?: string }): Promise<boolean>;
     setGameMode(player: string, mode: 'survival' | 'creative' | 'adventure' | 'spectator'): Promise<boolean>;
     has(player: string): Promise<boolean>;
     onlineCount(): Promise<number>;
@@ -236,6 +239,47 @@ export interface ScrollWorldApi {
     getGamerule(key: string): Promise<string | number | boolean | undefined>;
     setGamerule(key: string, value: string | number | boolean): Promise<boolean>;
     clearItems(): Promise<boolean>;
+    entities: {
+        spawn(type: string, pos: { x: number; y: number; z: number }, options?: {
+            tags?: string[];
+            tag?: string;
+            name?: MessageContent;
+            maxHealth?: number;
+            health?: number;
+            attackDamage?: number;
+            armor?: number;
+            movementSpeed?: number;
+            knockbackResistance?: number;
+            followRange?: number;
+            persistent?: boolean;
+            noAI?: boolean;
+            noGravity?: boolean;
+            glowing?: boolean;
+            invulnerable?: boolean;
+            dimension?: string;
+            equipment?: Array<{ slot: 'weapon.mainhand' | 'weapon.offhand' | 'armor.head' | 'armor.chest' | 'armor.legs' | 'armor.feet'; item: string }>;
+            effects?: Array<{ id: string; seconds?: number; amplifier?: number; hideParticles?: boolean }>;
+            clearDrops?: boolean;
+            noZombification?: boolean;
+        }): Promise<boolean>;
+        query(selector: string, options?: { dimension?: string; includePos?: boolean }): Promise<{ exists: boolean; count: number; health: number | null; pos?: { x: number; y: number; z: number } | null }>;
+        remove(selector: string, options?: { dimension?: string }): Promise<boolean>;
+        mount(riderSelector: string, vehicleSelector: string, options?: { dimension?: string }): Promise<boolean>;
+        effect(selector: string, effectId: string, options?: { seconds?: number; amplifier?: number; hideParticles?: boolean; dimension?: string }): Promise<boolean>;
+    };
+    chunks: {
+        forceLoad(pos: { x: number; z: number }, options?: { dimension?: string }): Promise<boolean>;
+        release(pos: { x: number; z: number }, options?: { dimension?: string }): Promise<boolean>;
+        isForceLoaded(pos: { x: number; z: number }, options?: { dimension?: string }): Promise<boolean | null>;
+    };
+    terrain: {
+        findSurface(center: { x: number; z: number }, options?: { minDistance?: number; maxDistance?: number; maxHeight?: number; dimension?: string; requireSafe?: boolean; attempts?: number }): Promise<{ x: number; y: number; z: number } | null>;
+    };
+    bossbar: {
+        show(id: string, title: MessageContent, options?: { color?: string; style?: string; max?: number; value?: number; players?: string; visible?: boolean }): Promise<boolean>;
+        update(id: string, options?: { color?: string; style?: string; max?: number; value?: number }): Promise<boolean>;
+        clear(id: string): Promise<boolean>;
+    };
     scoreboard: {
         addObjective(objective: string, criterion?: string): Promise<boolean>;
         removeObjective(objective: string): Promise<boolean>;
@@ -458,6 +502,7 @@ export interface ScrollContext {
     scheduleCron(expr: string, taskFn: (payload: { instanceId: string; date: Date }) => any): () => void;
     sleep(ms: number): Promise<void>;
 
+    /** Register e.g. 'panel:' + scroll.id with a ScrollPanelService to expose a generic panel UI. */
     registerService<T = any>(name: string, service: T): () => void;
     getService<T = any>(name: string): T | null;
     hasService(name: string): boolean;
@@ -469,6 +514,54 @@ export interface ScrollContext {
         post(url: string, data?: any, options?: { timeout?: number; headers?: Record<string, string> }): Promise<any>;
         delete(url: string, options?: { timeout?: number; headers?: Record<string, string> }): Promise<any>;
     };
+}
+
+/** Generic scroll operation panel protocol (registerService with getPanel/invokePanelAction). */
+export interface ScrollPanelStatusItem {
+    label: string;
+    value: string | number;
+    tone?: 'secondary' | 'success' | 'warning' | 'danger';
+    mono?: boolean;
+    title?: string;
+}
+export interface ScrollPanelFieldOption { value: string; label: string; }
+export interface ScrollPanelField {
+    key: string;
+    type: 'select' | 'boolean' | 'text' | 'number';
+    label: string;
+    default?: string | number | boolean;
+    options?: ScrollPanelFieldOption[];
+    help?: string;
+    disabled?: boolean;
+}
+export interface ScrollPanelAction {
+    id: string;
+    label: string;
+    icon?: string;
+    style?: string;
+    confirm?: string;
+    disabled?: boolean;
+    tooltip?: string;
+    fields?: string[];
+}
+export interface ScrollPanelDescriptor {
+    title?: string;
+    subtitle?: string;
+    icon?: string;
+    refreshMs?: number;
+    status?: ScrollPanelStatusItem[];
+    fields?: ScrollPanelField[];
+    actions?: ScrollPanelAction[];
+}
+export interface ScrollPanelActionResponse {
+    ok?: boolean;
+    message?: string;
+    error?: string;
+    panel?: ScrollPanelDescriptor;
+}
+export interface ScrollPanelService {
+    getPanel(): ScrollPanelDescriptor | Promise<ScrollPanelDescriptor>;
+    invokePanelAction(action: string, values: Record<string, any>): ScrollPanelActionResponse | Promise<ScrollPanelActionResponse>;
 }
 
 export type ScrollEntry = (scroll: ScrollContext) => Promise<{ destroy?: () => void | Promise<void> } | void> | { destroy?: () => void | Promise<void> } | void;

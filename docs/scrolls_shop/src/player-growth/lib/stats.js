@@ -2,7 +2,6 @@
  * 玩家成长中心 · 统计数据（在线 / 记分板 / 击杀 / 位置采样 / 每日基线）
  * 由 index.js 按顺序装配；所有状态都在工厂函数内创建，支持多实例互不干扰。
  */
-const fs = require('fs');
 const path = require('path');
 
 // 卷轴根目录（shop-catalog.json / craft-items.json 与 index.js 同级）
@@ -31,7 +30,6 @@ module.exports = (ctx) => {
     const getProfile = ctx.getProfile;
     const getShared = ctx.getShared;
     const handleUiTrigger = (...args) => ctx.handleUiTrigger(...args);
-    const instanceDir = ctx.instanceDir;
     const makeDailyRng = ctx.makeDailyRng;
     const markDirty = ctx.markDirty;
     const mirrorProfileToShared = ctx.mirrorProfileToShared;
@@ -75,107 +73,163 @@ module.exports = (ctx) => {
         return Array.from(next);
     };
 
-    const getLevelName = () => {
+    // 通过 Bridge 受控文件 API 读取实例文件（不再直接使用 Node fs，所有读取纳入调试台文件审计）
+    const statsFileCache = new Map();
+    let levelCache = { value: 'world', at: 0 };
+    let userCacheState = { map: new Map(), at: 0 };
+    const STATS_CACHE_TTL_MS = 4000;
+
+    const readInstanceText = async (relative) => {
+        if (!scroll.files || typeof scroll.files.readInstance !== 'function') return null;
         try {
-            const p = path.join(instanceDir, 'server.properties');
-            if (fs.existsSync(p)) {
-                for (const line of fs.readFileSync(p, 'utf8').split(/\r?\n/)) {
-                    if (line.trim().startsWith('level-name=')) {
-                        const v = line.split('=').slice(1).join('=').trim();
-                        if (v && !v.includes('..') && !path.isAbsolute(v)) return v;
-                    }
-                }
-            }
+            const out = await scroll.files.readInstance(relative);
+            if (typeof out === 'string') return out;
+            if (out && typeof out.value === 'string') return out.value;
+            if (out && typeof Buffer !== 'undefined' && Buffer.isBuffer(out)) return out.toString('utf8');
         } catch (_) {}
-        return 'world';
+        return null;
     };
 
-    const getUserCacheMap = () => {
+    const loadLevelName = async (force = false) => {
+        if (!force && Date.now() - levelCache.at < 30000) return levelCache.value;
+        const text = await readInstanceText('server.properties');
+        let value = 'world';
+        if (text) {
+            for (const line of text.split(/\r?\n/)) {
+                if (line.trim().startsWith('level-name=')) {
+                    const v = line.split('=').slice(1).join('=').trim();
+                    if (v && !v.includes('..') && !path.isAbsolute(v)) { value = v; break; }
+                }
+            }
+        }
+        levelCache = { value, at: Date.now() };
+        return value;
+    };
+
+    const getLevelName = () => levelCache.value;
+
+    const loadUserCache = async (force = false) => {
+        if (!force && Date.now() - userCacheState.at < 5000) return userCacheState.map;
         const map = new Map();
-        try {
-            const p = path.join(instanceDir, 'usercache.json');
-            if (!fs.existsSync(p)) return map;
-            const arr = JSON.parse(fs.readFileSync(p, 'utf8'));
-            if (Array.isArray(arr)) for (const it of arr) if (it && it.name && it.uuid) map.set(String(it.name).toLowerCase(), String(it.uuid));
-        } catch (_) {}
+        const text = await readInstanceText('usercache.json');
+        if (text) {
+            try {
+                const arr = JSON.parse(text);
+                if (Array.isArray(arr)) for (const it of arr) if (it && it.name && it.uuid) map.set(String(it.name).toLowerCase(), String(it.uuid));
+            } catch (_) {}
+        }
+        userCacheState = { map, at: Date.now() };
         return map;
     };
 
+    const getUserCacheMap = () => new Map(userCacheState.map);
+
+    const statsFileCandidates = (player) => {
+        const key = String(player || '').toLowerCase();
+        const uuid = userCacheState.map.get(key);
+        if (!uuid) return [];
+        const level = levelCache.value || 'world';
+        // 路径相对实例根目录，供受控 readInstance 白名单校验
+        const safeLevel = String(level).replace(/^[/\\]+/, '').replace(/\\/g, '/');
+        return [
+            `${safeLevel}/players/stats/${uuid}.json`,
+            `world/players/stats/${uuid}.json`,
+            `${safeLevel}/stats/${uuid}.json`,
+            `world/stats/${uuid}.json`
+        ];
+    };
+
     const resolveStatsFile = (player) => {
-        try {
-            const uuid = getUserCacheMap().get(String(player || '').toLowerCase());
-            if (!uuid) return null;
-            const level = getLevelName();
-            const candidates = [
-                path.join(instanceDir, level, 'players', 'stats', `${uuid}.json`),
-                path.join(instanceDir, 'world', 'players', 'stats', `${uuid}.json`),
-                path.join(instanceDir, level, 'stats', `${uuid}.json`),
-                path.join(instanceDir, 'world', 'stats', `${uuid}.json`)
-            ];
-            return candidates.find(p => fs.existsSync(p)) || null;
-        } catch (_) { return null; }
+        const hit = statsFileCache.get(String(player || '').toLowerCase());
+        return hit && hit.path ? hit.path : null;
     };
 
     // 工作台合成白名单：26.4 的 minecraft:crafted 不只在工作台累加——
     // FurnaceResultSlot（熔炼/烟熏/高炉/营火）与 MerchantResultSlot（村民交易）同样会调用 onCraftedBy，
     // 直接求和会把交易/冶炼产物算成“合成”，导致合成任务凭空完成。
     let CRAFT_ITEM_IDS = new Set();
-
     try {
-        const craftPath = path.join(SCROLL_ROOT, 'craft-items.json');
-        if (fs.existsSync(craftPath)) {
-            const list = JSON.parse(fs.readFileSync(craftPath, 'utf8'));
-            if (Array.isArray(list)) CRAFT_ITEM_IDS = new Set(list.map(x => String(x)));
-        }
+        const list = require(path.join(SCROLL_ROOT, 'craft-items.json'));
+        if (Array.isArray(list)) CRAFT_ITEM_IDS = new Set(list.map(x => String(x)));
     } catch (err) {
         if (scroll.logger && typeof scroll.logger.warn === 'function') scroll.logger.warn(`合成白名单加载失败: ${err.message}`);
     }
 
+    const parseStatsData = (data) => {
+        const stats = (data && data.stats) || {};
+        const custom = stats['minecraft:custom'] || stats['custom'] || {};
+        const numc = (obj, key) => Number.isFinite(Number(obj?.[key])) ? Number(obj[key]) : 0;
+        const playTicks = numc(custom, 'minecraft:play_time') || numc(custom, 'play_time');
+        let distanceCm = 0;
+        for (const [k, v] of Object.entries(custom)) {
+            const key = k.replace(/^minecraft:/, '');
+            if (key.endsWith('_one_cm') && Number.isFinite(Number(v))) distanceCm += Number(v);
+        }
+        const sumMap = (map) => {
+            let total = 0;
+            for (const v of Object.values(map || {})) if (Number.isFinite(Number(v))) total += Number(v);
+            return total;
+        };
+        const minedMap = stats['minecraft:mined'] || stats['mined'] || {};
+        let mined = 0;
+        for (const v of Object.values(minedMap)) if (Number.isFinite(Number(v))) mined += Number(v);
+        let kills = numc(custom, 'minecraft:mob_kills') || numc(custom, 'mob_kills');
+        if (!kills) kills = sumMap(stats['minecraft:killed'] || stats['killed'] || {});
+        const deaths = numc(custom, 'minecraft:deaths') || numc(custom, 'deaths');
+        const craftedMap = stats['minecraft:crafted'] || stats['crafted'] || {};
+        let crafted = 0;
+        if (CRAFT_ITEM_IDS.size) {
+            for (const [k, v] of Object.entries(craftedMap)) {
+                const id = k.startsWith('minecraft:') ? k : `minecraft:${k}`;
+                if (CRAFT_ITEM_IDS.has(id) && Number.isFinite(Number(v))) crafted += Number(v);
+            }
+        } else {
+            crafted = sumMap(craftedMap);
+        }
+        const used = sumMap(stats['minecraft:used'] || stats['used'] || {});
+        const pickedUp = sumMap(stats['minecraft:picked_up'] || stats['picked_up'] || {});
+        const broken = sumMap(stats['minecraft:broken'] || stats['broken'] || {});
+        const traded = numc(custom, 'minecraft:traded_with_villager') || numc(custom, 'traded_with_villager');
+        const fishCaught = numc(custom, 'minecraft:fish_caught') || numc(custom, 'fish_caught');
+        const animalsBred = numc(custom, 'minecraft:animals_bred') || numc(custom, 'animals_bred');
+        const slept = numc(custom, 'minecraft:sleep_in_bed') || numc(custom, 'sleep_in_bed');
+        const jumps = numc(custom, 'minecraft:jump') || numc(custom, 'jump');
+        return { playSeconds: playTicks / 20, distanceMeters: distanceCm / 100, mined, kills, deaths, crafted, used, pickedUp, broken, traded, fishCaught, animalsBred, slept, jumps };
+    };
+
+    const refreshPlayerStatsFiles = async (player, options = {}) => {
+        if (!player) return null;
+        const key = String(player).toLowerCase();
+        const force = !!(options && options.force);
+        const cached = statsFileCache.get(key);
+        if (!force && cached && Date.now() - cached.at < STATS_CACHE_TTL_MS) return cached.stats;
+        if (!scroll.files || typeof scroll.files.readInstance !== 'function') {
+            return cached ? cached.stats : null;
+        }
+        await loadLevelName(force);
+        await loadUserCache(force);
+        const candidates = statsFileCandidates(player);
+        if (!candidates.length) {
+            statsFileCache.set(key, { path: null, stats: null, at: Date.now() });
+            return null;
+        }
+        let pathHit = null;
+        let text = null;
+        for (const rel of candidates) {
+            const got = await readInstanceText(rel);
+            if (got !== null) { pathHit = rel; text = got; break; }
+        }
+        let stats = null;
+        if (text !== null) {
+            try { stats = parseStatsData(JSON.parse(text)); } catch (_) { stats = null; }
+        }
+        statsFileCache.set(key, { path: pathHit, stats, at: Date.now() });
+        return stats;
+    };
+
     const readStatsFileRaw = (player) => {
-        try {
-            const file = resolveStatsFile(player);
-            if (!file) return null;
-            const data = JSON.parse(fs.readFileSync(file, 'utf8')) || {};
-            const stats = data.stats || {};
-            const custom = stats['minecraft:custom'] || stats['custom'] || {};
-            const numc = (obj, key) => Number.isFinite(Number(obj?.[key])) ? Number(obj[key]) : 0;
-            const playTicks = numc(custom, 'minecraft:play_time') || numc(custom, 'play_time');
-            let distanceCm = 0;
-            for (const [k, v] of Object.entries(custom)) {
-                const key = k.replace(/^minecraft:/, '');
-                if (key.endsWith('_one_cm') && Number.isFinite(Number(v))) distanceCm += Number(v);
-            }
-            const sumMap = (map) => {
-                let total = 0;
-                for (const v of Object.values(map || {})) if (Number.isFinite(Number(v))) total += Number(v);
-                return total;
-            };
-            const minedMap = stats['minecraft:mined'] || stats['mined'] || {};
-            let mined = 0;
-            for (const v of Object.values(minedMap)) if (Number.isFinite(Number(v))) mined += Number(v);
-            let kills = numc(custom, 'minecraft:mob_kills') || numc(custom, 'mob_kills');
-            if (!kills) kills = sumMap(stats['minecraft:killed'] || stats['killed'] || {});
-            const deaths = numc(custom, 'minecraft:deaths') || numc(custom, 'deaths');
-            const craftedMap = stats['minecraft:crafted'] || stats['crafted'] || {};
-            let crafted = 0;
-            if (CRAFT_ITEM_IDS.size) {
-                for (const [k, v] of Object.entries(craftedMap)) {
-                    const id = k.startsWith('minecraft:') ? k : `minecraft:${k}`;
-                    if (CRAFT_ITEM_IDS.has(id) && Number.isFinite(Number(v))) crafted += Number(v);
-                }
-            } else {
-                crafted = sumMap(craftedMap);
-            }
-            const used = sumMap(stats['minecraft:used'] || stats['used'] || {});
-            const pickedUp = sumMap(stats['minecraft:picked_up'] || stats['picked_up'] || {});
-            const broken = sumMap(stats['minecraft:broken'] || stats['broken'] || {});
-            const traded = numc(custom, 'minecraft:traded_with_villager') || numc(custom, 'traded_with_villager');
-            const fishCaught = numc(custom, 'minecraft:fish_caught') || numc(custom, 'fish_caught');
-            const animalsBred = numc(custom, 'minecraft:animals_bred') || numc(custom, 'animals_bred');
-            const slept = numc(custom, 'minecraft:sleep_in_bed') || numc(custom, 'sleep_in_bed');
-            const jumps = numc(custom, 'minecraft:jump') || numc(custom, 'jump');
-            return { playSeconds: playTicks / 20, distanceMeters: distanceCm / 100, mined, kills, deaths, crafted, used, pickedUp, broken, traded, fishCaught, animalsBred, slept, jumps };
-        } catch (_) { return null; }
+        const hit = statsFileCache.get(String(player || '').toLowerCase());
+        return hit && hit.stats ? { ...hit.stats } : null;
     };
 
     const readVanillaStats = (player) => {
@@ -231,6 +285,7 @@ module.exports = (ctx) => {
         if (!force && Date.now() - last < 1200) {
             return liveMobKills.has(key) ? liveMobKills.get(key) : null;
         }
+        await refreshPlayerStatsFiles(player, { force: force === true });
         const rawStats = readStatsFileRaw(player);
         const fileKills = rawStats ? Math.max(0, Number(rawStats.kills) || 0) : 0;
         if (typeof ctx.serverRunning === 'function' && !ctx.serverRunning()) {
@@ -325,13 +380,22 @@ module.exports = (ctx) => {
     };
 
     let statsFlushAt = 0;
+    const STATS_SAVE_MIN_INTERVAL_MS = 60000;
 
-    const flushStatsForQuests = async () => {
+    // options.save === false 时只刷新已落盘的统计文件读取缓存，不触发服务端存档（后台 20s 轮询不再刷屏/频繁存盘）
+    const flushStatsForQuests = async (options = {}) => {
         if (!ctx.serverRunning()) return;
-        const now = Date.now();
-        if (now - statsFlushAt < 10000) return;
-        statsFlushAt = now;
-        try { await scroll.server.save(false); } catch (_) {}
+        const wantSave = !(options && options.save === false);
+        if (wantSave) {
+            const now = Date.now();
+            if (now - statsFlushAt >= STATS_SAVE_MIN_INTERVAL_MS) {
+                statsFlushAt = now;
+                try { await scroll.server.save(false); } catch (_) {}
+            }
+        }
+        for (const p of refreshOnline()) {
+            await refreshPlayerStatsFiles(p, { force: true }).catch(() => {});
+        }
     };
 
     const isPlayerOnline = (player) => {
@@ -662,7 +726,7 @@ module.exports = (ctx) => {
     // ---- 导出到共享上下文 ----
     Object.assign(ctx, { onlineSet, sessionLastTick, liveMobKills, liveKillsKnown, lastKillScore,
         refreshOnline, refreshOnlineAsync, getLevelName, getUserCacheMap, resolveStatsFile, readStatsFileRaw,
-        readVanillaStats, KILL_OBJECTIVE, ensureKillObjective, pendingScoreQueries,
+        refreshPlayerStatsFiles, readVanillaStats, KILL_OBJECTIVE, ensureKillObjective, pendingScoreQueries,
         liveKillQueryAt, saveKillAnchors,
         refreshPlayerKills, pollDialogTriggers, resetDialogBridge, flushStatsForQuests,
         isPlayerOnline, getDailyQuestKeys, getDailyChallengeForDay, QUEST_BASE_VERSION,

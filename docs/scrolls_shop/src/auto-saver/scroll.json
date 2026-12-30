@@ -4,7 +4,7 @@
         "zh": "自动安全存档守护",
         "en": "Auto Saver & World Guard"
     },
-    "version": "2.0.1",
+    "version": "2.0.2",
     "author": "4YStudio",
     "description": {
         "zh": "定时强制保存世界与玩家数据并刷盘到磁盘 (save-all flush)，有效防止突发崩溃、停电或掉线导致的回档。支持全员离线时触发人走落锁存档，及聊天栏 !save 手动触发。",
@@ -73,7 +73,9 @@
         "messages.actionbar",
         "messages.send",
         "events.player.quit",
-        "events.server.start"
+        "events.server.start",
+        "messages.sound",
+        "players.list"
     ],
     "permissions": [
         "command",

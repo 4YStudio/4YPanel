@@ -95,7 +95,7 @@ module.exports = (ctx) => {
         const profile = getProfile(player);
         const shared = getShared(player);
         const earned = Number(shared.emeralds_earned) || 0;
-        const title = titleById(shared.activeTitle);
+        const title = titleById(shared.activeTitle, shared);
         const achCount = Array.isArray(shared.achievements) ? shared.achievements.length : 0;
         if (DIALOG_SUPPORTED) {
             const body = [
@@ -529,7 +529,7 @@ module.exports = (ctx) => {
         }
         const prof = entry.profile || {};
         const displayName = entry.profile ? entry.name : (shared.name || target);
-        const activeTitle = titleById(shared.activeTitle);
+        const activeTitle = titleById(shared.activeTitle, shared);
         const earned = Number(shared.emeralds_earned) || 0;
         const lines = [
             `§6==== §e玩家档案 §6· §b${displayName} §6====`,
@@ -562,7 +562,7 @@ module.exports = (ctx) => {
         const newTitles = await unlockTitles(player, { notify: false });
         const profile = getProfile(player);
         const shared = getShared(player);
-        const activeTitle = titleById(shared.activeTitle);
+        const activeTitle = titleById(shared.activeTitle, shared);
         const dailyKeys = getDailyQuestKeys(dateKey());
         const dailyChallenge = getDailyChallengeForDay(dateKey(), dailyKeys);
         const dailyClaimed = shared.quest_claimed || {};
@@ -592,6 +592,9 @@ module.exports = (ctx) => {
             const bs = ensureBountyDay(player);
             lines.push(`§7每日委托: §a${Number(bs.bounty_total) || 0}/${BOUNTY_DAILY_LIMIT} §7次（!bounty 查看）`);
         }
+        if (typeof ctx.worldBossSummaryLines === 'function') {
+            for (const line of ctx.worldBossSummaryLines()) lines.push(line);
+        }
         for (const c of (qres.completed || [])) {
             const tag = c.kind === 'challenge' ? '每日挑战' : '每日任务';
             lines.push(`§a[${tag}] §7完成「§b${c.q.label}§7」！已发放 §e${c.reward} 个${CURRENCY_LABEL}`);
@@ -612,6 +615,7 @@ module.exports = (ctx) => {
             { label: '签到日历', suggest: '!calendar', hover: '查看连续签到与月度全勤' },
             { label: '任务宝箱', suggest: '!chest', hover: '查看任务宝箱进度' },
             { label: '每日委托', suggest: '!bounty', hover: '上交物品换取绿宝石' },
+            { label: '世界BOSS', suggest: '!boss status', hover: '查看世界BOSS状态' },
             { label: '集市', suggest: '!shop', hover: '查看每日村民集市' },
             { label: '排行', suggest: '!top', hover: '查看排行榜' }
         ];

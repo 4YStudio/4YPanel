@@ -57,6 +57,9 @@ class RconClient {
         this.password = String(options.password || '');
         this.connectTimeoutMs = Math.max(500, Number(options.connectTimeoutMs) || 5000);
         this.commandTimeoutMs = Math.max(500, Number(options.commandTimeoutMs) || 5000);
+        // 长响应分片判定：Minecraft 服务端按 4096 字符切包；部分实现可能按更小阈值切包
+        this.chunkThreshold = Math.max(64, Math.min(8192, Number(options.chunkThreshold) || 1024));
+        this.chunkIdleMs = Math.max(20, Math.min(2000, Number(options.chunkIdleMs) || 80));
         this.socket = null;
         this.authenticated = false;
         this.connecting = null;
@@ -193,9 +196,9 @@ class RconClient {
         if (packet.type === PACKET_TYPE.RESPONSE || packet.type === PACKET_TYPE.AUTH_RESPONSE) {
             current.chunks.push(packet.body);
             // 单包响应立即返回；较长响应按分片处理，等待后续分片（短暂空闲后收尾）
-            if (packet.body.length >= 1024) {
+            if (packet.body.length >= this.chunkThreshold) {
                 if (current.idleTimer) clearTimeout(current.idleTimer);
-                current.idleTimer = setTimeout(() => this._finalizeInFlight(current), 80);
+                current.idleTimer = setTimeout(() => this._finalizeInFlight(current), this.chunkIdleMs);
             } else {
                 this._finalizeInFlight(current);
             }

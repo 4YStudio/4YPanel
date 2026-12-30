@@ -88,7 +88,6 @@ module.exports = (ctx) => {
         sessionLastTick.set(player, Date.now());
         refreshOnlineAsync().catch(() => {});
         const profile = getProfile(player);
-        if (!resolveStatsFile(player)) profile.statsSeeded = true;
         profile.sessions++;
         profile.updatedAt = Date.now();
         markDirty();
@@ -114,6 +113,8 @@ module.exports = (ctx) => {
             if (!gifted) saveShared(player, { last_seen_at: now });
             if (scroll.config?.autoSigninOnJoin !== false) await claimSignin(player).catch(() => {});
             await refreshPlayerKills(player, true);
+            // 受控文件读取完成后再判断是否有原版统计文件；缺失时直接把当前档案视为已初始化，避免首次同步重复发奖
+            if (!resolveStatsFile(player)) profile.statsSeeded = true;
             // 基线必须在实时击杀同步之后建立，否则会用滞后的统计文件值做基准，导致一进服进度就超目标
             ensureQuestToday(player);
             syncPlayerStats(player);
@@ -123,14 +124,15 @@ module.exports = (ctx) => {
             await checkAchievements(player, { notify: true }).catch(() => {});
             await unlockTitles(player, { notify: true }).catch(() => {});
             const shared = getShared(player);
-            const active = titleById(shared.activeTitle);
-            if (active && Array.isArray(shared.titles) && shared.titles.includes(active.id)) {
+            const active = titleById(shared.activeTitle, shared);
+            // 自定义称号不在 titles 解锁列表里，需单独放行恢复
+            if (active && (active.isCustom || (Array.isArray(shared.titles) && shared.titles.includes(active.id)))) {
                 await applyTitle(player, active, { silent: true }).catch(() => {});
             }
             saveProfiles();
         };
         if (typeof scroll.scheduleOnce === 'function') scroll.scheduleOnce(2300, afterJoin);
-        else setTimeout(afterJoin, 2300);
+        else Promise.resolve().then(afterJoin);
     });
 
     scroll.events.on('player.quit', (ev) => {
@@ -150,6 +152,7 @@ module.exports = (ctx) => {
         refreshOnlineAsync().catch(() => {});
         const afterQuit = async () => {
             try {
+                if (typeof ctx.refreshPlayerStatsFiles === 'function') await ctx.refreshPlayerStatsFiles(player, { force: true }).catch(() => {});
                 syncPlayerStats(player);
                 await syncQuests(player, { notify: false });
                 await syncPeriodicProgress(player, { notify: false });
@@ -159,7 +162,7 @@ module.exports = (ctx) => {
             } catch (_) {}
         };
         if (typeof scroll.scheduleOnce === 'function') scroll.scheduleOnce(1800, afterQuit);
-        else setTimeout(afterQuit, 1800);
+        else Promise.resolve().then(afterQuit);
     });
 
     scroll.events.on('player.death', (ev) => {
@@ -181,6 +184,7 @@ module.exports = (ctx) => {
         await ensureTeams(true).catch(() => {});
         await ensureKillObjective(true).catch(() => {});
         await resetDialogBridge().catch(() => {});
+        try { if (typeof ctx.worldBossOnServerStart === 'function') await ctx.worldBossOnServerStart(); } catch (_) {}
         if (!ENGINE_TITLE_PREFIX_SAFE && scroll.capabilities.has('teams.write')) {
             for (const p of refreshOnline()) {
                 try { await scroll.world.teams.leave(p); } catch (_) {}
@@ -190,7 +194,8 @@ module.exports = (ctx) => {
         for (const p of refreshOnline()) sessionLastTick.set(p, now);
     });
 
-    scroll.events.on('server.stop', () => {
+    scroll.events.on('server.stop', async () => {
+        try { if (typeof ctx.worldBossOnServerStop === 'function') await ctx.worldBossOnServerStop(); } catch (_) {}
         setServerRunning(false);
         accumulatePlaytime();
         saveProfiles(true);
@@ -211,8 +216,8 @@ module.exports = (ctx) => {
 
     scroll.schedule(20 * 1000, async () => {
         if (!ctx.serverRunning()) return;
-        // 先触发一次带节流的保存，把原版统计文件（挖掘/合成/拾取/交易/钓鱼/繁殖/睡觉/距离）刷盘后再同步任务
-        await flushStatsForQuests().catch(() => {});
+        // 后台轮询不再强制服务端存档（避免每 20 秒产生 RPC 存档日志），仅刷新已落盘的统计文件；玩家主动查看/操作时仍按节流保存
+        await flushStatsForQuests({ save: false }).catch(() => {});
         await refreshOnlineAsync().catch(() => {});
         for (const p of refreshOnline()) {
             try {
@@ -367,10 +372,11 @@ module.exports = (ctx) => {
         }
     })().catch(() => {});
 
-        scroll.logger.info(`玩家成长中心 v2.0.2 已就绪（签到日历/每日/每周/赛季任务 + 在线/回归奖励 + 成就 + 排行榜 + ${TITLES.length} 个称号 + 每日村民集市 + 盲盒 + 任务宝箱 + 每日委托）`);
+        scroll.logger.info(`玩家成长中心 v2.4.0 已就绪（签到日历/每日/每周/赛季任务 + 在线/回归奖励 + 成就 + 排行榜 + ${TITLES.length} 个称号 + 每日村民集市 + 盲盒 + 任务宝箱 + 每日委托 + 世界BOSS）`);
 
     return {
         destroy: async () => {
+            try { if (typeof ctx.worldBossOnDestroy === 'function') await ctx.worldBossOnDestroy(); } catch (_) {}
             accumulatePlaytime();
             saveProfiles(true);
             sessionLastTick.clear();

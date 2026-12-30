@@ -4,7 +4,7 @@
         "zh": "健康防沉迷守护",
         "en": "Health Guardian"
     },
-    "version": "2.0.0",
+    "version": "2.0.1",
     "author": "4YStudio",
     "description": {
         "zh": "精准统计玩家连续在线时长，到达设定时间后通过快捷栏 (ActionBar)、私信与音效发送温和的休息提示。支持玩家聊天框输入 !health 随时查询。",

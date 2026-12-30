@@ -29,6 +29,7 @@ const PROVIDED_CAPABILITIES = new Set([
     'players.give',
     'players.teleport',
     'players.effect',
+    'players.damage',
     'players.game_mode',
     'players.clear_inventory',
     'players.remove_item',
@@ -42,6 +43,12 @@ const PROVIDED_CAPABILITIES = new Set([
     'world.time.add',
     'world.weather.set',
     'world.clear_items',
+    'world.entities.spawn',
+    'world.entities.remove',
+    'world.entities.mount',
+    'world.entities.effect',
+    'world.chunks.forceload',
+    'world.bossbar',
     'world.gamerules.set',
     'server.status',
     'server.save',
@@ -671,7 +678,7 @@ class InstanceBridgeRuntime {
         const outputChannel = rconSig === '1' || extHasCommand;
         let readCaps = null;
         if (outputChannel) {
-            readCaps = new Set(['scoreboard.read', 'world.time.get', 'players.count_item']);
+            readCaps = new Set(['scoreboard.read', 'world.time.get', 'players.count_item', 'world.entities.query']);
             let dataGetOk = true;
             if (version) {
                 const cmp = compareVersions(version, '1.13');
@@ -679,6 +686,12 @@ class InstanceBridgeRuntime {
             }
             if (dataGetOk) {
                 for (const cap of ['players.position', 'players.health', 'players.game_mode.read', 'players.food', 'players.xp']) readCaps.add(cap);
+                let terrainOk = true;
+                if (version) {
+                    const cmpTerrain = compareVersions(version, '1.19.4');
+                    terrainOk = cmpTerrain !== null && cmpTerrain >= 0;
+                }
+                if (terrainOk) readCaps.add('world.terrain.findSurface');
             }
         }
         const extraCaps = [smpCaps, samplerCaps, readCaps, extCaps].filter(Boolean);
@@ -797,6 +810,321 @@ class InstanceBridgeRuntime {
             this._recordDebugCommand(adapted, 'rcon', false, this.lastRconError);
             throw createBridgeError(err && err.code ? err.code : ERROR_CODES.TIMEOUT, err && err.message ? err.message : 'RCON 命令执行失败', { capability: options.capability });
         }
+    }
+
+    async _isSafeSurface(pos, dimension) {
+        const bx = Math.floor(Number(pos.x));
+        const by = Math.floor(Number(pos.y));
+        const bz = Math.floor(Number(pos.z));
+        if (![bx, by, bz].every(Number.isFinite)) return false;
+        const checks = [
+            `if block ${bx} ${by} ${bz} #minecraft:air`,
+            `if block ${bx} ${by + 1} ${bz} #minecraft:air`,
+            `unless block ${bx} ${by - 1} ${bz} #minecraft:replaceable`,
+            `unless block ${bx} ${by - 1} ${bz} #minecraft:leaves`,
+            `unless block ${bx} ${by - 1} ${bz} minecraft:lava`,
+            `unless block ${bx} ${by - 1} ${bz} minecraft:water`,
+            `unless block ${bx} ${by - 1} ${bz} minecraft:cactus`,
+            `unless block ${bx} ${by - 1} ${bz} minecraft:magma_block`,
+            `unless block ${bx} ${by - 1} ${bz} minecraft:powder_snow`,
+            `unless block ${bx} ${by} ${bz} minecraft:fire`,
+            `unless block ${bx} ${by} ${bz} minecraft:soul_fire`,
+            `unless block ${bx} ${by - 1} ${bz} minecraft:sweet_berry_bush`
+        ];
+        const cmd = cmds.withDimensionCommand(dimension, `execute ${checks.join(' ')}`);
+        try {
+            const res = await this.executeCommandWithOutput(cmd, { capability: 'world.terrain.findSurface', timeoutMs: 2500 });
+            return /Test passed/i.test(String(res.output || ''));
+        } catch (_) {
+            return false;
+        }
+    }
+
+    async findSurface(center, options = {}) {
+        const cx = Number(center && center.x);
+        const cz = Number(center && center.z);
+        if (!Number.isFinite(cx) || !Number.isFinite(cz)) throw new Error('findSurface 中心坐标必须是数字');
+        const opts = options && typeof options === 'object' ? options : {};
+        const minDistance = Number.isFinite(Number(opts.minDistance)) ? Math.max(0, Number(opts.minDistance)) : 8;
+        const maxDistance = Number.isFinite(Number(opts.maxDistance)) ? Number(opts.maxDistance) : 24;
+        if (!(maxDistance > minDistance)) throw new Error('findSurface maxDistance 必须大于 minDistance');
+        let maxHeight = Number.isFinite(Number(opts.maxHeight)) ? Number(opts.maxHeight) : 320;
+        if (maxHeight < -64 || maxHeight > 320) throw new Error('findSurface maxHeight 超出范围');
+        const dimension = opts.dimension || null;
+        // 各维度可放置实体的高度上限不同：末地 0..255、下界 0..127、主世界 -64..319。
+        // 标记实体生成在 maxHeight 处，超出维度上限会被服务端立刻清除，导致 spreadplayers 找不到实体。
+        const dimKey = String(dimension || '').toLowerCase();
+        if (dimKey.includes('the_end') || dimKey.endsWith(':end')) maxHeight = Math.min(maxHeight, 254);
+        else if (dimKey.includes('the_nether') || dimKey.includes('nether')) maxHeight = Math.min(maxHeight, 126);
+        const requireSafe = opts.requireSafe === true;
+        const maxAttempts = requireSafe ? Math.max(1, Math.min(8, Math.floor(Number(opts.attempts) || 4))) : 1;
+        const version = this.getMcVersion();
+        const tag = `4ysurf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+        const selector = `@e[tag=${tag},limit=1]`;
+        const wrap = (cmd) => cmds.withDimensionCommand(dimension, cmd);
+        let summoned = false;
+        try {
+            const summon = cmds.summonEntityCommand('minecraft:marker', { x: cx, y: maxHeight, z: cz }, {
+                tags: [tag], persistent: false, noGravity: true
+            }, version);
+            const ok = await this.executeCommand(wrap(summon));
+            if (!ok) return null;
+            summoned = true;
+            const spread = cmds.spreadPlayersCommand({ x: cx, z: cz }, minDistance, maxDistance, maxHeight, selector);
+            for (let attempt = 0; attempt < maxAttempts; attempt++) {
+                const spreadOk = await this.executeCommand(wrap(spread));
+                if (!spreadOk) return null;
+                const res = await this.executeCommandWithOutput(wrap(cmds.entityDataGetCommand(selector, 'Pos')), {
+                    capability: 'world.terrain.findSurface', timeoutMs: 2500
+                });
+                const out = String(res.output || '');
+                if (this._isDataGetFailure(out)) continue;
+                const bracket = out.match(/\[([^\]]+)\]/);
+                if (!bracket) continue;
+                const nums = bracket[1].match(/-?\d+(?:\.\d+)?/g);
+                if (!nums || nums.length < 3) continue;
+                const x = Number(nums[0]), y = Number(nums[1]), z = Number(nums[2]);
+                if (![x, y, z].every(Number.isFinite)) continue;
+                const cand = {
+                    x: Math.round(x * 1000) / 1000,
+                    y: Math.round(y * 1000) / 1000,
+                    z: Math.round(z * 1000) / 1000
+                };
+                if (requireSafe) {
+                    const safe = await this._isSafeSurface(cand, dimension);
+                    if (!safe) continue;
+                }
+                return cand;
+            }
+            return null;
+        } finally {
+            if (summoned) {
+                try { await this.executeCommand(wrap(cmds.entityKillCommand(selector))); } catch (_) {}
+            }
+        }
+    }
+
+    async spawnEntity(type, pos, options = {}) {
+        const version = this.getMcVersion();
+        const opts = options && typeof options === 'object' ? options : {};
+        const dimension = opts.dimension || null;
+        const summon = cmds.summonEntityCommand(type, pos, opts, version);
+        const ok = await this.executeCommand(cmds.withDimensionCommand(dimension, summon));
+        if (!ok) return false;
+        const tags = Array.isArray(opts.tags) ? opts.tags : (opts.tag ? [opts.tag] : []);
+        const tag = tags[0];
+        if (tag) {
+            const selector = `@e[tag=${tag},limit=1]`;
+            const attributes = [
+                ['max_health', opts.maxHealth],
+                ['attack_damage', opts.attackDamage],
+                ['armor', opts.armor],
+                ['movement_speed', opts.movementSpeed],
+                ['knockback_resistance', opts.knockbackResistance],
+                ['follow_range', opts.followRange]
+            ];
+            let maxHealth = null;
+            for (const [attr, raw] of attributes) {
+                if (raw === undefined || raw === null) continue;
+                const n = Number(raw);
+                if (!Number.isFinite(n)) continue;
+                if (attr === 'max_health') maxHealth = n;
+                try {
+                    await this.executeCommand(cmds.withDimensionCommand(dimension, cmds.entityAttributeCommand(selector, attr, n, version)));
+                } catch (_) {}
+            }
+            const health = Number(opts.health);
+            const targetHealth = Number.isFinite(health) && health > 0 ? health : (maxHealth !== null ? maxHealth : null);
+            if (targetHealth !== null || opts.clearDrops === true) {
+                const nbt = [];
+                if (targetHealth !== null) nbt.push(`Health:${targetHealth}f`);
+                if (opts.clearDrops === true) {
+                    // 世界 Boss 关闭原版掉落，避免每日刷下界合金装备/经验球破坏经济
+                    nbt.push('DeathLootTable:"minecraft:empty"', 'HandDropChances:[0.0f,0.0f]', 'ArmorDropChances:[0.0f,0.0f,0.0f,0.0f]');
+                }
+                try {
+                    await this.executeCommand(cmds.withDimensionCommand(dimension, cmds.entityDataMergeCommand(selector, `{${nbt.join(',')}}`)));
+                } catch (_) {}
+            }
+            if (Array.isArray(opts.equipment)) {
+                for (const eq of opts.equipment) {
+                    if (!eq || !eq.slot || !eq.item) continue;
+                    try {
+                        await this.executeCommand(cmds.withDimensionCommand(dimension, cmds.itemReplaceEntityCommand(selector, eq.slot, eq.item)));
+                    } catch (_) {}
+                }
+            }
+            if (Array.isArray(opts.effects)) {
+                for (const eff of opts.effects) {
+                    if (!eff || !eff.id) continue;
+                    try {
+                        const cmd = cmds.effectCommand(selector, eff.id, {
+                            seconds: eff.seconds,
+                            amplifier: eff.amplifier,
+                            hideParticles: eff.hideParticles
+                        }, version);
+                        await this.executeCommand(cmds.withDimensionCommand(dimension, cmd));
+                    } catch (_) {}
+                }
+            }
+        }
+        return true;
+    }
+
+    async effectEntity(selector, effectId, options = {}) {
+        const opts = options && typeof options === 'object' ? options : {};
+        const dimension = opts.dimension || null;
+        const version = this.getMcVersion();
+        const cmd = cmds.effectCommand(selector, effectId, opts, version);
+        return await this.executeCommand(cmds.withDimensionCommand(dimension, cmd));
+    }
+
+    async mountEntity(rider, vehicle, options = {}) {
+        const dimension = options && options.dimension ? options.dimension : null;
+        const cmd = cmds.withDimensionCommand(dimension, cmds.rideMountCommand(rider, vehicle));
+        return await this.executeCommand(cmd);
+    }
+
+    async queryEntity(selector, options = {}) {
+        const opts = options && typeof options === 'object' ? options : {};
+        const dimension = opts.dimension ? opts.dimension : null;
+        const includePos = opts.includePos === true;
+        const base = () => (includePos ? { exists: false, count: 0, health: null, pos: null } : { exists: false, count: 0, health: null });
+        const existsCmd = cmds.withDimensionCommand(dimension, cmds.entityExistsCommand(selector));
+        let existsOutput;
+        try {
+            const res = await this.executeCommandWithOutput(existsCmd, { capability: 'world.entities.query', timeoutMs: 2000 });
+            existsOutput = String(res.output || '');
+        } catch (err) {
+            throw err;
+        }
+        const passed = /Test passed/i.test(existsOutput);
+        if (!passed) return base();
+        let count = 1;
+        const cm = existsOutput.match(/Count:\s*(\d+)/i);
+        if (cm) count = Math.max(0, parseInt(cm[1], 10) || 0);
+        let health = null;
+        try {
+            const hpCmd = cmds.withDimensionCommand(dimension, cmds.entityDataGetCommand(selector, 'Health'));
+            const res = await this.executeCommandWithOutput(hpCmd, { capability: 'world.entities.query', timeoutMs: 2000 });
+            const out = String(res.output || '');
+            if (!this._isDataGetFailure(out)) {
+                const matches = out.replace(/\[[^\]]*\]/g, ' ').match(/-?\d+(?:\.\d+)?/g);
+                if (matches && matches.length) {
+                    const n = Number(matches[matches.length - 1]);
+                    if (Number.isFinite(n)) health = n;
+                }
+            }
+        } catch (_) {}
+        if (!includePos) return { exists: true, count, health };
+        let pos = null;
+        try {
+            const posCmd = cmds.withDimensionCommand(dimension, cmds.entityDataGetCommand(selector, 'Pos'));
+            const res = await this.executeCommandWithOutput(posCmd, { capability: 'world.entities.query', timeoutMs: 2000 });
+            const out = String(res.output || '');
+            if (!this._isDataGetFailure(out)) {
+                const bracket = out.match(/\[([^\]]+)\]/);
+                if (bracket) {
+                    const nums = bracket[1].match(/-?\d+(?:\.\d+)?/g);
+                    if (nums && nums.length >= 3) {
+                        const x = Number(nums[0]), y = Number(nums[1]), z = Number(nums[2]);
+                        if ([x, y, z].every(Number.isFinite)) pos = { x, y, z };
+                    }
+                }
+            }
+        } catch (_) {}
+        return { exists: true, count, health, pos };
+    }
+
+    async removeEntities(selector, options = {}) {
+        const dimension = options && options.dimension ? options.dimension : null;
+        const cmd = cmds.withDimensionCommand(dimension, cmds.entityKillCommand(selector));
+        const hasOutput = this._canOutputQuery();
+        if (hasOutput) {
+            try {
+                await this.executeCommandWithOutput(cmd, { capability: 'world.entities.remove', timeoutMs: 2000 });
+                return true;
+            } catch (_) { /* fallback normal command */ }
+        }
+        return this.executeCommand(cmd);
+    }
+
+    async forceLoadChunk(pos, options = {}) {
+        const x = Math.floor(Number(pos && pos.x));
+        const z = Math.floor(Number(pos && pos.z));
+        if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error('forceLoad 坐标必须是数字');
+        const dimension = options && options.dimension ? options.dimension : null;
+        return await this.executeCommand(cmds.withDimensionCommand(dimension, `forceload add ${x} ${z}`));
+    }
+
+    async releaseChunk(pos, options = {}) {
+        const x = Math.floor(Number(pos && pos.x));
+        const z = Math.floor(Number(pos && pos.z));
+        if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error('release 坐标必须是数字');
+        const dimension = options && options.dimension ? options.dimension : null;
+        return await this.executeCommand(cmds.withDimensionCommand(dimension, `forceload remove ${x} ${z}`));
+    }
+
+    async isChunkForceLoaded(pos, options = {}) {
+        const x = Math.floor(Number(pos && pos.x));
+        const z = Math.floor(Number(pos && pos.z));
+        if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error('isChunkForceLoaded 坐标必须是数字');
+        const dimension = options && options.dimension ? options.dimension : null;
+        const cmd = cmds.withDimensionCommand(dimension, cmds.forceloadQueryCommand(x, z));
+        try {
+            const res = await this.executeCommandWithOutput(cmd, { capability: 'world.chunks.forceload', timeoutMs: 2500 });
+            const out = String(res.output || '');
+            if (/not marked|未标记|未.*强制加载/i.test(out)) return false;
+            if (/is marked|marked for force|已标记|已被强制加载|marked for force loading/i.test(out)) return true;
+            return null;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    async bossbarShow(id, title, options = {}) {
+        const opts = options && typeof options === 'object' ? options : {};
+        const version = this.getMcVersion();
+        let ok = true;
+        try {
+            await this.executeCommand(cmds.bossbarAddCommand(id, title, version));
+            await this.executeCommand(cmds.bossbarSetCommand(id, 'color', opts.color || 'red'));
+            if (opts.style) await this.executeCommand(cmds.bossbarSetCommand(id, 'style', opts.style));
+            const max = Number(opts.max);
+            if (Number.isFinite(max) && max > 0) await this.executeCommand(cmds.bossbarSetCommand(id, 'max', max));
+            if (opts.value !== undefined) {
+                const val = Number(opts.value);
+                if (Number.isFinite(val)) await this.executeCommand(cmds.bossbarSetCommand(id, 'value', val));
+            }
+            const players = opts.players !== undefined ? opts.players : '@a';
+            if (players) await this.executeCommand(cmds.bossbarSetCommand(id, 'players', players));
+            await this.executeCommand(cmds.bossbarSetCommand(id, 'visible', opts.visible !== false));
+            return ok;
+        } catch (_) { return false; }
+    }
+
+    async bossbarUpdate(id, options = {}) {
+        const opts = options && typeof options === 'object' ? options : {};
+        try {
+            if (opts.color) await this.executeCommand(cmds.bossbarSetCommand(id, 'color', opts.color));
+            if (opts.style) await this.executeCommand(cmds.bossbarSetCommand(id, 'style', opts.style));
+            if (opts.max !== undefined) {
+                const max = Number(opts.max);
+                if (Number.isFinite(max) && max > 0) await this.executeCommand(cmds.bossbarSetCommand(id, 'max', max));
+            }
+            if (opts.value !== undefined) {
+                const val = Number(opts.value);
+                if (Number.isFinite(val)) await this.executeCommand(cmds.bossbarSetCommand(id, 'value', val));
+            }
+            return true;
+        } catch (_) { return false; }
+    }
+
+    async bossbarClear(id) {
+        try {
+            await this.executeCommand(cmds.bossbarRemoveCommand(id));
+            return true;
+        } catch (_) { return false; }
     }
 
     attachRconClient(client) {

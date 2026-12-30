@@ -4,7 +4,7 @@
         "zh": "定时智能公告姬",
         "en": "Auto Announcer"
     },
-    "version": "2.0.0",
+    "version": "2.0.1",
     "author": "4YStudio",
     "description": {
         "zh": "定时循环播报服务器规则、QQ交流群、赞助或温馨提示。支持聊天栏轮播、ActionBar 跑马灯、提示音效，以及玩家进服欢迎展示与聊天栏输入 !rules 快速查阅。",

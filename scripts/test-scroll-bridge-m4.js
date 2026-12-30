@@ -96,7 +96,18 @@ async function waitFor(cond, timeoutMs = 3000, interval = 50) {
         assert.ok(sampleModern.includes('execute store result storage scrollbridge:snapshot time int 1'));
         const capture = fs.readFileSync(path.join(dir, 'data', 'scrollbridge', 'function', 'capture.mcfunction'), 'utf8');
         assert.ok(capture.includes('data get entity @s Pos[0] 100'));
-        assert.ok(capture.includes('execute in minecraft:the_nether if entity @s run scoreboard players set @s scrollbridge_dim 1'));
+        // 维度判定必须走 location_check 谓词（execute in + if entity @s 恒真，会把所有玩家判成末地）
+        assert.ok(capture.includes('execute as @s at @s if predicate scrollbridge:dim_overworld run scoreboard players set @s scrollbridge_dim 0'));
+        assert.ok(capture.includes('execute as @s at @s if predicate scrollbridge:dim_the_nether run scoreboard players set @s scrollbridge_dim 1'));
+        assert.ok(capture.includes('execute as @s at @s if predicate scrollbridge:dim_the_end run scoreboard players set @s scrollbridge_dim 2'));
+        assert.ok(!capture.includes('execute in minecraft:the_end if entity @s run scoreboard players set @s scrollbridge_dim 2'));
+        for (const pname of ['dim_overworld', 'dim_the_nether', 'dim_the_end']) {
+            assert.ok(fs.existsSync(path.join(dir, 'data', 'scrollbridge', 'predicate', pname + '.json')), 'missing predicate ' + pname);
+            assert.ok(fs.existsSync(path.join(dir, 'data', 'scrollbridge', 'predicates', pname + '.json')), 'missing legacy predicate ' + pname);
+        }
+        const pred = JSON.parse(fs.readFileSync(path.join(dir, 'data', 'scrollbridge', 'predicate', 'dim_the_end.json'), 'utf8'));
+        assert.strictEqual(pred.type, 'minecraft:location_check');
+        assert.strictEqual(pred.predicate.dimension, 'minecraft:the_end');
         assert.ok(fs.existsSync(path.join(dir, 'data', 'minecraft', 'tags', 'function', 'tick.json')));
         assert.ok(fs.existsSync(path.join(dir, 'data', 'scrollbridge', 'functions', 'tick.mcfunction')));
         assert.ok(fs.readFileSync(path.join(dir, 'data', 'scrollbridge', 'functions', 'tick.mcfunction'), 'utf8').includes('matches 40..'));

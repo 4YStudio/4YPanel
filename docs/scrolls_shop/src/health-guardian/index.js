@@ -4,33 +4,88 @@
 module.exports = async function(scroll) {
     const has = (cap) => scroll.capabilities.has(cap);
     const sessions = new Map();
-    const savedSessions = scroll.storage.get('sessions', {});
+    const offlineSessions = new Map();
     const nowInit = Date.now();
+    const GRACE_MS = 5 * 60 * 1000;
+
+    const readStorageSessions = () => {
+        try {
+            const raw = scroll.storage.get('sessions', {});
+            return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+        } catch (_) { return {}; }
+    };
+
+    const savedSessions = readStorageSessions();
+    for (const [name, s] of Object.entries(savedSessions)) {
+        if (!s || typeof s !== 'object') continue;
+        const joinTime = Number(s.joinTime);
+        const lastActive = Number(s.lastActive);
+        if (!Number.isFinite(joinTime) || !Number.isFinite(lastActive)) continue;
+        offlineSessions.set(name, {
+            joinTime,
+            lastRemindedMinute: Math.max(0, Number(s.lastRemindedMinute) || 0),
+            lastActive
+        });
+    }
+
+    const saveToStorage = () => {
+        const curTime = Date.now();
+        const data = {};
+        for (const [p, s] of sessions.entries()) {
+            data[p] = { joinTime: s.joinTime, lastRemindedMinute: s.lastRemindedMinute, lastActive: curTime };
+        }
+        for (const [p, s] of Array.from(offlineSessions.entries())) {
+            if (curTime - s.lastActive > GRACE_MS) {
+                offlineSessions.delete(p);
+                continue;
+            }
+            if (!data[p]) data[p] = { joinTime: s.joinTime, lastRemindedMinute: s.lastRemindedMinute, lastActive: s.lastActive };
+        }
+        scroll.storage.set('sessions', data);
+    };
+
+    const resumeFor = (name, curTime) => {
+        const saved = offlineSessions.get(name) || readStorageSessions()[name];
+        if (saved && typeof saved === 'object') {
+            const lastActive = Number(saved.lastActive);
+            const joinTime = Number(saved.joinTime);
+            if (Number.isFinite(joinTime) && Number.isFinite(lastActive) && curTime - lastActive < GRACE_MS) {
+                return { joinTime, lastRemindedMinute: Math.max(0, Number(saved.lastRemindedMinute) || 0) };
+            }
+        }
+        return { joinTime: curTime, lastRemindedMinute: 0 };
+    };
 
     const syncCurrentOnline = async () => {
         let onlineList = [];
-        try { onlineList = await scroll.players.list(); } catch (_) {}
+        let fetched = false;
+        try {
+            if (has('players.list')) {
+                onlineList = await scroll.players.list();
+                fetched = true;
+            }
+        } catch (_) { fetched = false; }
+        const curTime = Date.now();
+        const onlineNames = new Set();
         for (const p of onlineList || []) {
             const name = typeof p === 'string' ? p : p && p.name;
             if (!name) continue;
+            onlineNames.add(name);
             if (!sessions.has(name)) {
-                const saved = savedSessions[name];
-                const joinTime = (saved && (nowInit - saved.lastActive < 5 * 60 * 1000)) ? saved.joinTime : nowInit;
-                sessions.set(name, { joinTime, lastRemindedMinute: (saved && saved.lastRemindedMinute) || 0 });
+                const resumed = resumeFor(name, curTime);
+                sessions.set(name, resumed);
+                offlineSessions.delete(name);
+            }
+        }
+        // players.list 查询成功时，清理已不在线但未收到 quit 事件的残留会话
+        if (fetched) {
+            for (const name of Array.from(sessions.keys())) {
+                if (!onlineNames.has(name)) sessions.delete(name);
             }
         }
     };
 
     await syncCurrentOnline();
-
-    const saveToStorage = () => {
-        const data = {};
-        const curTime = Date.now();
-        for (const [p, s] of sessions.entries()) {
-            data[p] = { joinTime: s.joinTime, lastRemindedMinute: s.lastRemindedMinute, lastActive: curTime };
-        }
-        scroll.storage.set('sessions', data);
-    };
 
     const sendReminder = async (player, onlineMinutes) => {
         const hours = (onlineMinutes / 60).toFixed(1).replace('.0', '');
@@ -39,13 +94,13 @@ module.exports = async function(scroll) {
         const formatted = '§6[健康提醒] §e' + content;
 
         if (scroll.config.enableActionBar !== false && has('messages.actionbar')) {
-            await scroll.messages.actionbar(player, formatted);
+            try { await scroll.messages.actionbar(player, formatted); } catch (_) {}
         }
         if (scroll.config.enableChatMessage !== false) {
             await scroll.messages.send(player, formatted);
         }
         if (scroll.config.enableSound !== false && has('messages.sound')) {
-            await scroll.messages.sound(player, 'entity.experience_orb.pickup');
+            try { await scroll.messages.sound(player, 'entity.experience_orb.pickup'); } catch (_) {}
         }
     };
 
@@ -53,17 +108,25 @@ module.exports = async function(scroll) {
         const name = player && player.name;
         if (!name) return;
         const curTime = Date.now();
-        const saved = scroll.storage.get('sessions', {})[name];
-        const joinTime = (saved && (curTime - saved.lastActive < 5 * 60 * 1000)) ? saved.joinTime : curTime;
-        sessions.set(name, { joinTime, lastRemindedMinute: (saved && saved.lastRemindedMinute) || 0 });
+        const resumed = resumeFor(name, curTime);
+        sessions.set(name, resumed);
+        offlineSessions.delete(name);
         saveToStorage();
     });
 
     scroll.events.on('player.quit', ({ player }) => {
         const name = player && player.name;
         if (!name) return;
+        const s = sessions.get(name);
+        if (s) {
+            offlineSessions.set(name, {
+                joinTime: s.joinTime,
+                lastRemindedMinute: s.lastRemindedMinute || 0,
+                lastActive: Date.now()
+            });
+            sessions.delete(name);
+        }
         saveToStorage();
-        sessions.delete(name);
     });
 
     scroll.schedule(30 * 1000, async () => {
@@ -75,7 +138,11 @@ module.exports = async function(scroll) {
             if (elapsedMinutes >= intervalMin) {
                 if (!s.lastRemindedMinute || (elapsedMinutes - s.lastRemindedMinute >= intervalMin)) {
                     s.lastRemindedMinute = elapsedMinutes;
-                    await sendReminder(player, elapsedMinutes);
+                    try {
+                        await sendReminder(player, elapsedMinutes);
+                    } catch (err) {
+                        scroll.logger.warn(`向 ${player} 发送健康提醒失败: ${err && err.message ? err.message : err}`);
+                    }
                 }
             }
         }
@@ -91,15 +158,18 @@ module.exports = async function(scroll) {
             let s = sessions.get(player);
             const curTime = Date.now();
             if (!s) {
-                s = { joinTime: curTime, lastRemindedMinute: 0 };
+                s = resumeFor(player, curTime);
                 sessions.set(player, s);
             }
             const elapsedMinutes = Math.floor((curTime - s.joinTime) / 60000);
             const hours = (elapsedMinutes / 60).toFixed(1).replace('.0', '');
             const intervalMin = Math.max(1, Number(scroll.config.remindIntervalMinutes) || 60);
-            const nextInMinutes = Math.max(1, intervalMin - ((elapsedMinutes - (s.lastRemindedMinute || 0)) % intervalMin));
+            const lastReminded = Math.max(0, Number(s.lastRemindedMinute) || 0);
+            const nextInMinutes = Math.max(1, intervalMin - Math.max(0, elapsedMinutes - lastReminded) % intervalMin);
             await scroll.messages.send(player, '§6[健康守护] §e您当前已连续在线 §a' + elapsedMinutes + ' 分钟§e（约 §b' + hours + ' 小时§e），距离下次休息提醒还有 §c' + nextInMinutes + ' 分钟§e。');
-            if (has('messages.sound')) await scroll.messages.sound(player, 'entity.experience_orb.pickup');
+            if (has('messages.sound')) {
+                try { await scroll.messages.sound(player, 'entity.experience_orb.pickup'); } catch (_) {}
+            }
         }
     });
 

@@ -2,7 +2,6 @@
  * 玩家成长中心 · 基础层（工具 / Dialog 基元 / 配置 / 档案 / 成就 / 通用键）
  * 由 index.js 按顺序装配；所有状态都在工厂函数内创建，支持多实例互不干扰。
  */
-const fs = require('fs');
 const path = require('path');
 
 // 卷轴根目录（shop-catalog.json / craft-items.json 与 index.js 同级）
@@ -27,18 +26,8 @@ module.exports = (ctx) => {
 
     const instanceId = scroll.instanceId || 'default';
 
-    const instanceDir = path.join(process.cwd(), 'instances', instanceId);
-
-    // 检测当前运行中的 ScrollEngine 是否支持“带称号/队伍前缀”的聊天解析；
-    // 旧引擎未更新时暂时停用队伍前缀，避免称号导致 ! 命令无法识别。
-    const ENGINE_TITLE_PREFIX_SAFE = (() => {
-        try {
-            const cacheKey = Object.keys(require.cache).find(k => /scroll-engine\.js$/i.test(k));
-            if (!cacheKey) return true;
-            const src = fs.readFileSync(cacheKey, 'utf8');
-            return src.includes('([^<>]+)>');
-        } catch (_) { return true; }
-    })();
+    // Bridge API v1 引擎已支持带称号/队伍前缀的聊天解析
+    const ENGINE_TITLE_PREFIX_SAFE = true;
 
     // ==================== 通用工具 ====================
     const dateKey = (d = new Date()) => {
@@ -386,8 +375,7 @@ module.exports = (ctx) => {
 
     try {
         const catalogPath = path.join(SCROLL_ROOT, 'shop-catalog.json');
-        if (fs.existsSync(catalogPath)) SHOP_CATALOG = JSON.parse(fs.readFileSync(catalogPath, 'utf8'))
-            || SHOP_CATALOG;
+        SHOP_CATALOG = require(catalogPath) || SHOP_CATALOG;
     } catch (err) {
         if (scroll.logger && typeof scroll.logger.warn === 'function') scroll.logger.warn(`村民集市目录加载失败: ${err.message}`);
     }
@@ -587,23 +575,6 @@ module.exports = (ctx) => {
 
     if (!profiles || typeof profiles !== 'object' || Array.isArray(profiles)) profiles = {};
 
-    // 兼容从旧独立卷轴 player-milestones 迁移累计数据（合并缺失玩家档案）
-    try {
-        const legacy = path.join(path.dirname(scroll.dataDir || ''), 'player-milestones', 'storage.json');
-        if (scroll.dataDir && fs.existsSync(legacy)) {
-            const old = JSON.parse(fs.readFileSync(legacy, 'utf8'));
-            if (old && old.profiles && typeof old.profiles === 'object') {
-                let migrated = 0;
-                for (const [name, prof] of Object.entries(old.profiles)) {
-                    if (prof && typeof prof === 'object' && !profiles[name]) {
-                        profiles[name] = prof;
-                        migrated++;
-                    }
-                }
-                if (migrated > 0) scroll.logger.info(`已从旧 player-milestones 迁移 ${migrated} 位玩家的累计档案`);
-            }
-        }
-    } catch (_) {}
 
     const getProfile = (player) => {
         if (!profiles[player]) {
@@ -744,18 +715,78 @@ module.exports = (ctx) => {
         return statNum(shared, a.field);
     };
 
+    // 通知/奖励幂等账本：独立存放在卷轴 storage 中，即使共享档案在重启后出现异常回滚，
+    // 也不会重复提示“获得成就/称号/任务奖励”。（与 profiles.json 相互校验、可自动恢复）
+    const NOTIFY_LEDGER_KEY = 'notify_ledger_v1';
+    let notifyLedger = {};
+    try {
+        const raw = scroll.storage.get(NOTIFY_LEDGER_KEY, {});
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) notifyLedger = raw;
+    } catch (_) { notifyLedger = {}; }
+    const saveNotifyLedger = () => { try { scroll.storage.set(NOTIFY_LEDGER_KEY, notifyLedger); } catch (_) {} };
+    const getLedgerEntry = (player) => {
+        const key = String(player || '').toLowerCase();
+        let e = notifyLedger[key];
+        if (!e || typeof e !== 'object') e = {};
+        if (!Array.isArray(e.achievements)) e.achievements = [];
+        if (!Array.isArray(e.titles)) e.titles = [];
+        for (const kind of ['week', 'season', 'daily']) {
+            const slot = e[kind];
+            if (!slot || typeof slot !== 'object') { e[kind] = { key: '', claimed: {} }; }
+            else {
+                if (typeof slot.key !== 'string') slot.key = '';
+                if (!slot.claimed || typeof slot.claimed !== 'object' || Array.isArray(slot.claimed)) slot.claimed = {};
+            }
+        }
+        notifyLedger[key] = e;
+        return e;
+    };
+    const ledgerListAdd = (player, kind, ids) => {
+        if (!ids || !ids.length) return false;
+        const e = getLedgerEntry(player);
+        let changed = false;
+        for (const id of ids) {
+            if (id && !e[kind].includes(id)) { e[kind].push(id); changed = true; }
+        }
+        if (changed) saveNotifyLedger();
+        return changed;
+    };
+    const ledgerClaimedMap = (player, kind, periodKey) => {
+        const e = getLedgerEntry(player);
+        const slot = e[kind];
+        if (slot && slot.key === periodKey && slot.claimed) return { ...slot.claimed };
+        return {};
+    };
+    const ledgerSaveClaimed = (player, kind, periodKey, claimed) => {
+        const e = getLedgerEntry(player);
+        e[kind] = { key: String(periodKey || ''), claimed: { ...(claimed || {}) } };
+        saveNotifyLedger();
+    };
+
     const checkAchievements = async (player, { notify = true, replyFn = null } = {}) => {
         if (!player || !scroll.playerData) return [];
         const shared = getShared(player);
-        const owned = new Set(Array.isArray(shared.achievements) ? shared.achievements : []);
+        const ledgerEntry = getLedgerEntry(player);
+        const sharedOwned = new Set(Array.isArray(shared.achievements) ? shared.achievements : []);
+        let ledgerSeeded = false;
+        for (const id of sharedOwned) {
+            if (!ledgerEntry.achievements.includes(id)) { ledgerEntry.achievements.push(id); ledgerSeeded = true; }
+        }
+        if (ledgerSeeded) saveNotifyLedger();
+        const owned = new Set([...sharedOwned, ...ledgerEntry.achievements]);
         const newly = [];
         for (const a of ACHIEVEMENTS) {
             if (owned.has(a.id)) continue;
             const cur = achievementProgress(a, shared, owned);
             if (cur >= a.need) { owned.add(a.id); newly.push(a); }
         }
+        const merged = Array.from(owned);
+        const sharedMissing = merged.some(id => !sharedOwned.has(id));
+        if (newly.length || sharedMissing) {
+            saveShared(player, { achievements: merged });
+        }
         if (newly.length) {
-            saveShared(player, { achievements: Array.from(owned) });
+            ledgerListAdd(player, 'achievements', newly.map(a => a.id));
             if (notify) {
                 for (const a of newly) {
                     await reply(player, `§a[成就] 解锁成就：§b${a.name} §7（${a.desc}）`, replyFn);
@@ -809,7 +840,7 @@ module.exports = (ctx) => {
     const markDirty = () => { dirty = true; };
 
     // ---- 导出到共享上下文 ----
-    Object.assign(ctx, { cfg, num, instanceId, instanceDir, ENGINE_TITLE_PREFIX_SAFE, dateKey,
+    Object.assign(ctx, { cfg, num, instanceId, ENGINE_TITLE_PREFIX_SAFE, dateKey,
         yesterdayKey, fmtInt, fmtDuration, fmtDurationShort, fmtDistance, safeCall, reply,
         replyLines, makeBar, sendRichComponent, richButton, sendButtonRow, UI_OBJECTIVE, MC_VERSION,
         DIALOG_SUPPORTED, ensureUiObjective, dialogActiveUntil, sendDialog, dlgButton, dlgTrigger,
@@ -830,5 +861,6 @@ module.exports = (ctx) => {
         MILESTONES, fmtMilestone, milestoneMessage, getProfile, saveProfiles, mirrorProfileToShared,
         metricValue, announceMilestone, checkMilestones, checkAllSilent, getShared, saveShared,
         weekKey, seasonKey, makeDailyRng, romanNum, awardCurrency, checkAchievements, achievementProgress, teamName,
+        getLedgerEntry, ledgerListAdd, ledgerClaimedMap, ledgerSaveClaimed, saveNotifyLedger,
         statNum, formatTitleStat, findProfileEntry, SHOP_CATALOG, markDirty, serverRunning, setServerRunning });
 };

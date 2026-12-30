@@ -2,8 +2,9 @@
  * 定时智能公告姬 (Auto Announcer) · Bridge API v1
  */
 module.exports = async function(scroll) {
-    let currentIndex = scroll.storage.get('currentIndex', 0);
+    let currentIndex = Math.max(0, Math.floor(Number(scroll.storage.get('currentIndex', 0)) || 0));
     const has = (cap) => scroll.capabilities.has(cap);
+    const safeCall = async (fn) => { try { return await fn(); } catch (_) { return undefined; } };
 
     const getMessages = () => {
         const raw = scroll.config.messages || '';
@@ -22,20 +23,21 @@ module.exports = async function(scroll) {
         currentIndex = (currentIndex + 1) % msgs.length;
         scroll.storage.set('currentIndex', currentIndex);
 
-        const mode = scroll.config.broadcastMode || 'both';
+        const rawMode = String(scroll.config.broadcastMode || 'both').trim().toLowerCase();
+        const mode = ['chat', 'actionbar', 'both'].includes(rawMode) ? rawMode : 'both';
         if (mode === 'chat' || mode === 'both') {
-            await scroll.messages.send('@a', msg);
+            await safeCall(() => scroll.messages.send('@a', msg));
         }
         if ((mode === 'actionbar' || mode === 'both') && has('messages.actionbar')) {
-            await scroll.messages.actionbar('@a', msg);
+            await safeCall(() => scroll.messages.actionbar('@a', msg));
         }
         if (scroll.config.enableSound !== false && has('messages.sound')) {
-            await scroll.messages.sound('@a', 'entity.experience_orb.pickup');
+            await safeCall(() => scroll.messages.sound('@a', 'entity.experience_orb.pickup'));
         }
         scroll.logger.info('已轮播公告: ' + msg);
     };
 
-    const intervalMinutes = Math.max(1, Number(scroll.config.intervalMinutes) || 5);
+    const intervalMinutes = Math.max(1, Math.min(120, Number(scroll.config.intervalMinutes) || 5));
     scroll.schedule(intervalMinutes * 60 * 1000, async () => {
         await broadcastCurrent();
     });
@@ -44,13 +46,14 @@ module.exports = async function(scroll) {
         scroll.events.on('player.join', async ({ player }) => {
             const name = player && player.name;
             if (!name) return;
-            await scroll.sleep(3000);
+            try { await scroll.sleep(3000); } catch (_) { return; }
             const msgs = getMessages();
             if (!msgs.length) return;
-            await scroll.messages.send(name, '§6[公告姬] §f欢迎上线！最新公告：');
-            await scroll.messages.send(name, msgs[0]);
+            const idx = Math.min(currentIndex, msgs.length - 1);
+            await safeCall(() => scroll.messages.send(name, '§6[公告姬] §f欢迎上线！最新公告：'));
+            await safeCall(() => scroll.messages.send(name, msgs[idx]));
             if (scroll.config.enableSound !== false && has('messages.sound')) {
-                await scroll.messages.sound(name, 'entity.experience_orb.pickup');
+                await safeCall(() => scroll.messages.sound(name, 'entity.experience_orb.pickup'));
             }
         });
     }
@@ -63,13 +66,13 @@ module.exports = async function(scroll) {
         handler: async ({ player }) => {
             if (scroll.config.enableChatCommand === false) return;
             const msgs = getMessages();
-            await scroll.messages.send(player, '§6==== §e服务器主要公告与指引 §6====');
+            await safeCall(() => scroll.messages.send(player, '§6==== §e服务器主要公告与指引 §6===='));
             for (const line of msgs) {
-                await scroll.messages.send(player, line);
+                await safeCall(() => scroll.messages.send(player, line));
             }
-            await scroll.messages.send(player, '§6================================');
+            await safeCall(() => scroll.messages.send(player, '§6================================'));
             if (scroll.config.enableSound !== false && has('messages.sound')) {
-                await scroll.messages.sound(player, 'entity.experience_orb.pickup');
+                await safeCall(() => scroll.messages.sound(player, 'entity.experience_orb.pickup'));
             }
         }
     });

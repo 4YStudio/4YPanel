@@ -66,6 +66,19 @@ function getPackFormat(mcVersion) {
     return 6;
 }
 
+function buildDimensionPredicates() {
+    const mk = (dim) => JSON.stringify({
+        // 26.x 的 predicate / loot condition 使用 type 字段（旧版写 condition 会报 No key type in MapLike）
+        type: 'minecraft:location_check',
+        predicate: { dimension: `minecraft:${dim}` }
+    }, null, 2);
+    return {
+        dim_overworld: mk('overworld'),
+        dim_the_nether: mk('the_nether'),
+        dim_the_end: mk('the_end')
+    };
+}
+
 function buildPackMeta(mcVersion) {
     const fmt = getPackFormat(mcVersion);
     return JSON.stringify({
@@ -115,9 +128,11 @@ function buildFunctions(tickInterval, mcVersion, options = {}) {
         'execute store result score @s scrollbridge_food run data get entity @s foodLevel',
         'execute store result score @s scrollbridge_xp run data get entity @s XpLevel',
         'scoreboard players set @s scrollbridge_dim -1',
-        'execute in minecraft:overworld if entity @s run scoreboard players set @s scrollbridge_dim 0',
-        'execute in minecraft:the_nether if entity @s run scoreboard players set @s scrollbridge_dim 1',
-        'execute in minecraft:the_end if entity @s run scoreboard players set @s scrollbridge_dim 2',
+        // 维度必须用 location_check 谓词判断：selectors 不受 execute in 维度上下文限制，
+        // 直接用 execute in <dim> if entity @s 会让所有维度判断都命中，最终分数恒为最后一行。
+        'execute as @s at @s if predicate scrollbridge:dim_overworld run scoreboard players set @s scrollbridge_dim 0',
+        'execute as @s at @s if predicate scrollbridge:dim_the_nether run scoreboard players set @s scrollbridge_dim 1',
+        'execute as @s at @s if predicate scrollbridge:dim_the_end run scoreboard players set @s scrollbridge_dim 2',
         'scoreboard players set @s scrollbridge_gm 0',
         'execute if entity @s[gamemode=creative] run scoreboard players set @s scrollbridge_gm 1',
         'execute if entity @s[gamemode=adventure] run scoreboard players set @s scrollbridge_gm 2',
@@ -153,9 +168,18 @@ function deploySamplerDatapack(options = {}) {
     ];
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'pack.mcmeta'), buildPackMeta(mcVersion), 'utf8');
+    const predicates = buildDimensionPredicates();
     for (const variant of variants) {
         const nsDir = path.join(dir, 'data', NAMESPACE, variant.fnDir);
         fs.mkdirSync(nsDir, { recursive: true });
+        // 同时写入单数/复数 predicate 目录，兼容 1.21+ 与旧版数据包目录规则
+        for (const predDirName of ['predicate', 'predicates']) {
+            const predDir = path.join(dir, 'data', NAMESPACE, predDirName);
+            fs.mkdirSync(predDir, { recursive: true });
+            for (const [name, content] of Object.entries(predicates)) {
+                fs.writeFileSync(path.join(predDir, `${name}.json`), content, 'utf8');
+            }
+        }
         fs.writeFileSync(path.join(nsDir, 'load.mcfunction'), fn.load, 'utf8');
         fs.writeFileSync(path.join(nsDir, 'tick.mcfunction'), fn.tick, 'utf8');
         fs.writeFileSync(path.join(nsDir, 'sample.mcfunction'), fn.sample, 'utf8');
@@ -318,6 +342,7 @@ module.exports = {
     getDatapackDir,
     buildPackMeta,
     buildFunctions,
+    buildDimensionPredicates,
     deploySamplerDatapack,
     removeSamplerDatapack,
     manifestsNeedSampler,

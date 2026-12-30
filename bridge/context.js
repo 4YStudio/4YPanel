@@ -274,6 +274,12 @@ function applySemanticApi(ctx, deps) {
             try { return await runCommand(cmds.effectCommand(name, effectId, options, mcVersion())); }
             catch (err) { throw toBridgeArg(err); }
         },
+        async damage(player, amount, options = {}) {
+            ensure('players.damage');
+            const name = cleanPlayerName(player);
+            try { return await runCommand(cmds.damagePlayerCommand(name, amount, options)); }
+            catch (err) { throw toBridgeArg(err); }
+        },
         async setGameMode(player, mode) {
             ensure('players.game_mode');
             const name = cleanPlayerName(player);
@@ -345,6 +351,74 @@ function applySemanticApi(ctx, deps) {
             ensure('world.clear_items');
             try { return await runCommand(cmds.clearItemsCommand(mcVersion())); }
             catch (err) { throw toBridgeArg(err); }
+        },
+        entities: {
+            async spawn(type, pos, options = {}) {
+                ensure('world.entities.spawn');
+                try { return await runtime.spawnEntity(type, pos, options); }
+                catch (err) { throw toBridgeArg(err); }
+            },
+            async query(selector, options = {}) {
+                ensure('world.entities.query');
+                try { return await runtime.queryEntity(selector, options); }
+                catch (err) { throw toBridgeArg(err); }
+            },
+            async remove(selector, options = {}) {
+                ensure('world.entities.remove');
+                try { return await runtime.removeEntities(selector, options); }
+                catch (err) { throw toBridgeArg(err); }
+            },
+            async mount(rider, vehicle, options = {}) {
+                ensure('world.entities.mount');
+                try { return await runtime.mountEntity(rider, vehicle, options); }
+                catch (err) { throw toBridgeArg(err); }
+            },
+            async effect(selector, effectId, options = {}) {
+                ensure('world.entities.effect');
+                try { return await runtime.effectEntity(selector, effectId, options); }
+                catch (err) { throw toBridgeArg(err); }
+            }
+        },
+        chunks: {
+            async forceLoad(pos, options = {}) {
+                ensure('world.chunks.forceload');
+                try { return await runtime.forceLoadChunk(pos, options); }
+                catch (err) { throw toBridgeArg(err); }
+            },
+                async release(pos, options = {}) {
+                ensure('world.chunks.forceload');
+                try { return await runtime.releaseChunk(pos, options); }
+                catch (err) { throw toBridgeArg(err); }
+            },
+            async isForceLoaded(pos, options = {}) {
+                ensure('world.chunks.forceload');
+                try { return await runtime.isChunkForceLoaded(pos, options); }
+                catch (err) { throw toBridgeArg(err); }
+            }
+        },
+        terrain: {
+            async findSurface(center, options = {}) {
+                ensure('world.terrain.findSurface');
+                try { return await runtime.findSurface(center, options); }
+                catch (err) { throw toBridgeArg(err); }
+            }
+        },
+        bossbar: {
+            async show(id, title, options = {}) {
+                ensure('world.bossbar');
+                try { return await runtime.bossbarShow(id, title, options); }
+                catch (err) { throw toBridgeArg(err); }
+            },
+            async update(id, options = {}) {
+                ensure('world.bossbar');
+                try { return await runtime.bossbarUpdate(id, options); }
+                catch (err) { throw toBridgeArg(err); }
+            },
+            async clear(id) {
+                ensure('world.bossbar');
+                try { return await runtime.bossbarClear(id); }
+                catch (err) { throw toBridgeArg(err); }
+            }
         },
         scoreboard: {
             async addObjective(objective, criterion = 'dummy') {

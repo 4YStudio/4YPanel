@@ -5,7 +5,7 @@
             "zh": "定时智能公告姬",
             "en": "Auto Announcer"
         },
-        "version": "2.0.0",
+        "version": "2.0.1",
         "author": "4YStudio",
         "description": {
             "zh": "定时循环播报服务器规则、QQ交流群、赞助或温馨提示。支持聊天栏轮播、ActionBar 跑马灯、提示音效，以及玩家进服欢迎展示与聊天栏输入 !rules 快速查阅。",
@@ -76,14 +76,14 @@
             "messages.sound",
             "events.player.join"
         ],
-        "fileSize": 2656,
-        "sha256": "1a285bca1fbbc83c04f5d6a1be54cadbc85f8da067dbcbe8718ca4e9f8b455f0",
+        "fileSize": 2820,
+        "sha256": "ef5dc0387931813e2eef431227f013f2a3df0b277ec22e14ad18ea3f81c9d7f8",
         "downloadUrl": "./scrolls_shop/auto-announcer.zip"
     },
     {
         "id": "auto-cleaner",
         "name": "智能扫地姬",
-        "version": "2.0.0",
+        "version": "2.0.1",
         "author": "4YStudio",
         "description": "定期清理地面掉落物以优化服务端流畅度，清理前全服倒计时广播预警，避免玩家误删贵重物品。",
         "category": "tools",
@@ -130,8 +130,8 @@
             "world.clear_items"
         ],
         "optional": [],
-        "fileSize": 1590,
-        "sha256": "67973f3f6093c635c2f13227d0b438cccf3a3c2622b28bae497b7dd1c2cdda14",
+        "fileSize": 1694,
+        "sha256": "6a8d13c0cf30f47c7c2f81bd7dc288d4dfa35c55a45bdecd75abd37d3836d87f",
         "downloadUrl": "./scrolls_shop/auto-cleaner.zip"
     },
     {
@@ -140,7 +140,7 @@
             "zh": "自动安全存档守护",
             "en": "Auto Saver & World Guard"
         },
-        "version": "2.0.1",
+        "version": "2.0.2",
         "author": "4YStudio",
         "description": {
             "zh": "定时强制保存世界与玩家数据并刷盘到磁盘 (save-all flush)，有效防止突发崩溃、停电或掉线导致的回档。支持全员离线时触发人走落锁存档，及聊天栏 !save 手动触发。",
@@ -217,10 +217,12 @@
             "messages.actionbar",
             "messages.send",
             "events.player.quit",
-            "events.server.start"
+            "events.server.start",
+            "messages.sound",
+            "players.list"
         ],
-        "fileSize": 2958,
-        "sha256": "95755c474f59c546037b793744a5c6c3bb94c212eb21fc7c2e4fd0fa79a19d83",
+        "fileSize": 3351,
+        "sha256": "715740af3a672ecf0e1f77ab954e746accaa1433bf82d7b5d18fdd0ae6778e9a",
         "downloadUrl": "./scrolls_shop/auto-saver.zip"
     },
     {
@@ -278,7 +280,7 @@
             "zh": "单人快速跳过夜晚",
             "en": "Fast Sleep"
         },
-        "version": "2.0.0",
+        "version": "2.0.1",
         "author": "4YStudio",
         "description": {
             "zh": "极速零轮询原生事件驱动，彻底告别抽搐抖动与控制台刷屏。玩家躺床上或输入指令即可触发高沉浸式跳夜仪式：全服富文本可点击按钮、ActionBar 进度倒计时与钟声、熬夜否决机制、群星流转日出动效与清晨活力增益。（已适配 Minecraft 26.x 新版数据包与日志格式）",
@@ -384,10 +386,11 @@
             "players.list",
             "events.player.quit",
             "events.player.join",
-            "events.world.time"
+            "events.world.time",
+            "events.player.bed_events"
         ],
-        "fileSize": 5095,
-        "sha256": "730c54af17ac7200ac018b823ec20cdb6247544df6602d0030269ad2b9b1f7e1",
+        "fileSize": 5525,
+        "sha256": "9cbf11879f4b6d21f8aa874846dfeb81c1a433430b1d0b85f2ed9696e93e7cc6",
         "downloadUrl": "./scrolls_shop/fast-sleep.zip"
     },
     {
@@ -396,7 +399,7 @@
             "zh": "健康防沉迷守护",
             "en": "Health Guardian"
         },
-        "version": "2.0.0",
+        "version": "2.0.1",
         "author": "4YStudio",
         "description": {
             "zh": "精准统计玩家连续在线时长，到达设定时间后通过快捷栏 (ActionBar)、私信与音效发送温和的休息提示。支持玩家聊天框输入 !health 随时查询。",
@@ -459,8 +462,8 @@
             "messages.sound",
             "players.list"
         ],
-        "fileSize": 2842,
-        "sha256": "0938e4eaed893291b1f79790f4a70274f1564baa0a2eba3c106328bc4ae98706",
+        "fileSize": 3433,
+        "sha256": "414c97d9141cdd4723e902d21187c97828772878b98d3297bdfa9ee5dbb60e1b",
         "downloadUrl": "./scrolls_shop/health-guardian.zip"
     },
     {
@@ -469,11 +472,11 @@
             "zh": "玩家成长中心",
             "en": "Player Growth Center"
         },
-        "version": "2.0.2",
+        "version": "2.5.3",
         "author": "4YStudio",
         "description": {
-            "zh": "一个卷轴整合玩家成长体系：累计数据与里程碑、每日/每周/赛季任务（10 类每日任务池 + 每日挑战）、每日签到、在线/回归奖励、成就徽章、排行榜与称号，以及每日村民集市（每日全服同款 4 件购买 + 1 件收购，附魔效果展示、双向限购、真实背包扣款，以及普通盲盒 32 / 超级盲盒 64 绿宝石每日随机奖励，附带签到日历与月度全勤、任务宝箱、每日委托悬赏板）；支持 26.4 原生 Dialog 图形界面（旧版本或低版本自动回退聊天文本）；所有命令响应仅私聊。",
-            "en": "All-in-one player progression scroll: stats & milestones, daily/weekly/seasonal quests (10-type daily pool + daily challenge), daily sign-in, online/comeback rewards, achievements, leaderboards, cosmetic titles, and a daily villager market with 4 buys + 1 sell refreshed server-wide, enchant descriptions, buy/sell limits and real inventory payment; native Dialog UI on MC 26.4 (automatic chat fallback on older versions); private command replies."
+            "zh": "一个卷轴整合玩家成长体系：累计数据与里程碑、每日/每周/赛季任务（10 类每日任务池 + 每日挑战）、每日签到、在线/回归奖励、成就徽章、排行榜与称号（含付费自定义称号），以及每日村民集市（每日全服同款 4 件购买 + 1 件收购，附魔效果展示、双向限购、真实背包扣款，以及普通盲盒 32 / 超级盲盒 64 绿宝石每日随机奖励，附带签到日历与月度全勤、任务宝箱、每日委托悬赏板，以及世界BOSS（每个模板 2~3 个技能、骑乘组合与附魔装备、由管理员在面板操控、14 种可随机/指定选择的世界BOSS模板（含骑乘组合与附魔装备）（原版生物强化、装备/药水搭配、推荐人数与难度、统一发光/抗火、额外战利品与排名货币；仅在主世界安全地表生成）、玩家附近安全地表限距生成、坐标与生成玩家广播、长时间发光、限时战斗、Boss专属伤害归因、伤害门槛与离线补发排名奖励、每日宽限定时开启））；支持 26.4 原生 Dialog 图形界面（旧版本或低版本自动回退聊天文本）；所有命令响应仅私聊。",
+            "en": "All-in-one player progression scroll: stats & milestones, daily/weekly/seasonal quests (10-type daily pool + daily challenge), daily sign-in, online/comeback rewards, achievements, leaderboards, cosmetic titles (including paid custom titles with color choice), and a daily villager market with 4 buys + 1 sell refreshed server-wide, enchant descriptions, buy/sell limits and real inventory payment; native Dialog UI on MC 26.4 (automatic chat fallback on older versions); private command replies, plus a World Boss system controlled by admins in the web panel: 14 selectable/random boss templates (including mounted combos and enchanted gear) with enhanced vanilla mobs, gear and effects, safe surface spawn within 10–24 blocks of a chosen player, coordinate/near-player broadcast, long glowing effect, timed fights, boss-HP-attributed damage ranking with participation threshold and offline reward delivery, daily schedule with catch-up window."
         },
         "category": "interactive",
         "icon": "fa-seedling",
@@ -620,6 +623,28 @@
                 "default": 60,
                 "min": 15,
                 "max": 600
+            },
+            "customTitleEnabled": {
+                "type": "boolean",
+                "title": "启用自定义称号",
+                "description": "玩家可花费货币自定义称号文字与颜色",
+                "default": true
+            },
+            "customTitleCost": {
+                "type": "number",
+                "title": "自定义称号价格（货币数量）",
+                "description": "每次设置或修改文字/颜色都按此价格收费",
+                "default": 32,
+                "min": 1,
+                "max": 999
+            },
+            "customTitleMaxWidth": {
+                "type": "number",
+                "title": "自定义称号最大字符宽度",
+                "description": "中文/全角算 2 个字符，其它算 1 个",
+                "default": 20,
+                "min": 4,
+                "max": 40
             },
             "questDistanceTarget": {
                 "type": "number",
@@ -1030,6 +1055,220 @@
                 "default": 2,
                 "min": 1,
                 "max": 5
+            },
+            "worldBossEnabled": {
+                "type": "boolean",
+                "title": "启用世界BOSS",
+                "description": "关闭后 !boss start 与每日定时均不生效",
+                "default": true
+            },
+            "worldBossType": {
+                "type": "text",
+                "title": "世界BOSS 生物类型",
+                "description": "仅作为 abyss_lord 默认模板的生物类型；世界BOSS只能生成在主世界",
+                "default": "minecraft:wither_skeleton"
+            },
+            "worldBossName": {
+                "type": "text",
+                "title": "世界BOSS 名称",
+                "default": "世界BOSS·深渊领主"
+            },
+            "worldBossMaxHealth": {
+                "type": "number",
+                "title": "世界BOSS 最大血量",
+                "default": 380,
+                "min": 20,
+                "max": 100000
+            },
+            "worldBossAttackDamage": {
+                "type": "number",
+                "title": "世界BOSS 攻击力",
+                "default": 10,
+                "min": 0,
+                "max": 1000
+            },
+            "worldBossArmor": {
+                "type": "number",
+                "title": "世界BOSS 护甲值",
+                "default": 5,
+                "min": 0,
+                "max": 100
+            },
+            "worldBossMovementSpeed": {
+                "type": "number",
+                "title": "世界BOSS 移动速度",
+                "description": "原版移动速度属性基值，默认 0.28",
+                "default": 0.28,
+                "min": 0.05,
+                "max": 1
+            },
+            "worldBossGlowing": {
+                "type": "boolean",
+                "title": "世界BOSS 发光效果",
+                "default": true
+            },
+            "worldBossMinSpawnDistance": {
+                "type": "number",
+                "title": "生成最小水平距离（格）",
+                "description": "只会在玩家该距离之外的地表生成 Boss",
+                "default": 10,
+                "min": 2,
+                "max": 64
+            },
+            "worldBossMaxSpawnDistance": {
+                "type": "number",
+                "title": "生成最大水平距离（格）",
+                "description": "Boss 会在该距离之内的地表生成（需大于最小距离）",
+                "default": 24,
+                "min": 3,
+                "max": 128
+            },
+            "worldBossEquipment": {
+                "type": "text",
+                "title": "世界BOSS 装备（槽位:物品ID，逗号分隔）",
+                "description": "槽位支持 mainhand/offhand/head/chest/legs/feet；可写附魔组件如 minecraft:netherite_sword[enchantments={sharpness:4}]；留空则不穿戴装备",
+                "default": "mainhand:minecraft:netherite_sword[enchantments={sharpness:4}],head:minecraft:diamond_helmet[enchantments={protection:3}],chest:minecraft:diamond_chestplate[enchantments={protection:3}],legs:minecraft:diamond_leggings[enchantments={protection:3}],feet:minecraft:diamond_boots[enchantments={protection:3}]"
+            },
+            "worldBossEffects": {
+                "type": "text",
+                "title": "世界BOSS 药水效果（效果:等级:秒，逗号分隔）",
+                "description": "例如 speed:1:600,fire_resistance:0:600；留空则不加效果",
+                "default": ""
+            },
+            "worldBossMinPlayers": {
+                "type": "number",
+                "title": "开启所需最少在线玩家",
+                "default": 1,
+                "min": 1,
+                "max": 20
+            },
+            "worldBossTimeoutSeconds": {
+                "type": "number",
+                "title": "战斗超时时间（秒）",
+                "description": "限时内未击杀则自动结束并清理 Boss，本次不发奖",
+                "default": 600,
+                "min": 30,
+                "max": 7200
+            },
+            "worldBossMinDamagePercent": {
+                "type": "number",
+                "title": "世界BOSS 有效伤害门槛（Boss 最大血量百分比）",
+                "description": "只有对 Boss 造成至少该比例伤害的玩家才进入排名和发奖；0 表示只要造成过伤害即可",
+                "default": 2,
+                "min": 0,
+                "max": 50
+            },
+            "worldBossMaxVerticalDistance": {
+                "type": "number",
+                "title": "生成点与玩家最大垂直距离（格）",
+                "description": "玩家在矿洞/高空时若地表与玩家垂直距离超过该值则拒绝生成，避免 Boss 刷在头顶远处",
+                "default": 32,
+                "min": 8,
+                "max": 128
+            },
+            "worldBossFollowRange": {
+                "type": "number",
+                "title": "世界BOSS 索敌范围（格）",
+                "description": "写入 follow_range 属性，越大越不容易被远程放风筝；默认 128",
+                "default": 128,
+                "min": 16,
+                "max": 512
+            },
+            "worldBossMinionFollowRange": {
+                "type": "number",
+                "title": "世界BOSS 仆从索敌范围（格）",
+                "description": "仆从实体 follow_range 属性；默认 96",
+                "default": 96,
+                "min": 16,
+                "max": 512
+            },
+            "worldBossMaxMinions": {
+                "type": "number",
+                "title": "世界BOSS 仆从数量上限",
+                "description": "场上同时存在的仆从总数上限；达到上限时召唤技能不会释放（不广播、不进冷却），仆从减少后恢复",
+                "default": 4,
+                "min": 1,
+                "max": 12
+            },
+            "worldBossCombatRadius": {
+                "type": "number",
+                "title": "有效伤害统计半径（格）",
+                "description": "只有在该半径内（且与 Boss 同维度）的玩家伤害增量才会计入 Boss 伤害",
+                "default": 64,
+                "min": 8,
+                "max": 128
+            },
+            "worldBossAllowDangerousTypes": {
+                "type": "boolean",
+                "title": "允许使用高风险生物类型",
+                "description": "关闭时禁止 wither/ender_dragon/warden/ravager/creeper 等可能破坏建筑地形的实体作为世界BOSS",
+                "default": false
+            },
+            "worldBossDailyLimit": {
+                "type": "number",
+                "title": "每日开启次数上限",
+                "default": 1,
+                "min": 1,
+                "max": 20
+            },
+            "worldBossCooldownMinutes": {
+                "type": "number",
+                "title": "战斗结束后的冷却时间（分钟）",
+                "default": 30,
+                "min": 0,
+                "max": 1440
+            },
+            "worldBossScheduleEnabled": {
+                "type": "boolean",
+                "title": "启用每日定时开启",
+                "default": true
+            },
+            "worldBossScheduleTimes": {
+                "type": "text",
+                "title": "每日定时时间（HH:MM，逗号分隔）",
+                "description": "例如 12:00,20:00",
+                "default": "20:00"
+            },
+            "worldBossScheduleWindowMinutes": {
+                "type": "number",
+                "title": "每日定时宽限窗口（分钟）",
+                "description": "超过定时时间但在该窗口内（例如服务器卡顿/重启/刚有玩家上线）仍会补触发一次",
+                "default": 10,
+                "min": 1,
+                "max": 60
+            },
+            "worldBossBossBar": {
+                "type": "boolean",
+                "title": "显示 BossBar 血条",
+                "default": true
+            },
+            "worldBossBarColor": {
+                "type": "text",
+                "title": "BossBar 颜色（pink/blue/red/green/yellow/purple/white）",
+                "default": "red"
+            },
+            "worldBossBroadcast": {
+                "type": "boolean",
+                "title": "全服广播世界BOSS消息",
+                "default": true
+            },
+            "worldBossRankRewards": {
+                "type": "text",
+                "title": "伤害排名奖励（名次:数量，逗号分隔，default=其余名次）",
+                "description": "例如 1:20,2:12,3:8,default:2；仅对造成伤害的在线玩家发放",
+                "default": "1:20,2:12,3:8,default:2"
+            },
+            "worldBossPresetPool": {
+                "type": "text",
+                "title": "世界BOSS 可用模板池（逗号分隔，留空=全部）",
+                "description": "可选模板：abyss_lord(深渊领主/普通)、frost_queen(霜冻女王/普通)、plague_priest(瘟疫祭司/普通)、bandit_king(灾厄匪王/困难)、nether_warlord(下界狂战/困难)、drowned_general(深海统领/普通)、lava_tyrant(熔岩暴君/极难)、husk_pharaoh(荒漠法老/简单)、spider_queen(蜘蛛女王/简单)、skeleton_king(骷髅王/简单)、zombie_lancer(僵尸骑士·长枪/困难·骑乘)、spider_jockey(蜘蛛骑手/普通·骑乘)、skeleton_cavalry(骷髅骑兵/普通·骑乘)、wither_cavalry(凋灵骑士/困难·骑乘)",
+                "default": "abyss_lord,frost_queen,plague_priest,bandit_king,nether_warlord,drowned_general,lava_tyrant,husk_pharaoh,spider_queen,skeleton_king,zombie_lancer,spider_jockey,skeleton_cavalry,wither_cavalry"
+            },
+            "worldBossBonusLoot": {
+                "type": "text",
+                "title": "世界BOSS 额外战利品（名次:物品ID:数量，逗号分隔）",
+                "description": "按伤害排名发放的额外物品，例如 1:minecraft:diamond:2,2:minecraft:diamond:1,default:minecraft:golden_apple:1；留空则只发货币。Boss 本体原版掉落始终清空",
+                "default": "1:minecraft:diamond:2,2:minecraft:diamond:1,3:minecraft:golden_apple:2,default:minecraft:golden_apple:1"
             }
         },
         "permissions": [
@@ -1037,7 +1276,9 @@
             "events",
             "storage",
             "schedule",
-            "players"
+            "players",
+            "service",
+            "files"
         ],
         "dependencies": [],
         "apiVersion": "1",
@@ -1071,10 +1312,19 @@
             "events.server.start",
             "events.server.stop",
             "events.server.saved",
-            "world.time.get"
+            "world.time.get",
+            "world.entities.spawn",
+            "world.entities.query",
+            "world.entities.remove",
+            "world.chunks.forceload",
+            "world.bossbar",
+            "world.terrain.findSurface",
+            "world.entities.mount",
+            "world.entities.effect",
+            "players.damage"
         ],
-        "fileSize": 103021,
-        "sha256": "73b9307af37d877dd4f538880ffbc887dcb7c9cba207d3ba064d28121273989d",
+        "fileSize": 141262,
+        "sha256": "24355a7f65b41c87b551dc308fbdea6916b7cc4acfb857d76a3cea9eace5be02",
         "downloadUrl": "./scrolls_shop/player-growth.zip"
     },
     {
@@ -1083,11 +1333,11 @@
             "zh": "玩家互助传送",
             "en": "Player Teleport Requests"
         },
-        "version": "2.0.0",
+        "version": "2.1.1",
         "author": "4YStudio",
         "description": {
-            "zh": "玩家可通过 !tp <玩家> 向在线玩家发起传送请求，对方输入 !apply 同意后请求者直接传送到对方身边，也可用 !deny 拒绝。",
-            "en": "Lets players send teleport requests with !tp <player>; the target accepts with !apply to teleport the requester to them, or declines with !deny."
+            "zh": "玩家可通过 !tp <玩家> 向在线玩家发起传送请求，也可直接输入 !tp 打开图形界面点选在线玩家；对方输入 !apply 同意后请求者直接传送到对方身边，也可用 !deny 拒绝。MC 1.21.6+/26.x 支持原生 Dialog：收到请求时自动弹出审核界面，点击即可同意或拒绝，旧版本自动回退聊天文本。",
+            "en": "Lets players send teleport requests with !tp <player>, or open a graphical picker with !tp. Targets accept with !apply to teleport the requester to them, or decline with !deny. Native Dialog on MC 1.21.6+/26.x: the target gets a popup with accept/deny buttons; older versions fall back to chat."
         },
         "category": "interactive",
         "icon": "fa-people-arrows",
@@ -1118,6 +1368,12 @@
                 "type": "boolean",
                 "title": "收到请求/同意/拒绝时播放提示音",
                 "default": true
+            },
+            "enableUi": {
+                "type": "boolean",
+                "title": "启用图形界面（Dialog）",
+                "description": "开启后 !tp 可打开玩家列表点选，收到请求的玩家自动弹出审核界面；关闭或版本不支持时回退聊天命令",
+                "default": true
             }
         },
         "permissions": [
@@ -1136,10 +1392,13 @@
         ],
         "optional": [
             "messages.sound",
-            "events.player.quit"
+            "events.player.quit",
+            "ui.dialog",
+            "scoreboard.write",
+            "scoreboard.read"
         ],
-        "fileSize": 3751,
-        "sha256": "45e70a227dad21b02e07ce241f4c12c454e6051c04f8e1ba17455cf5b9479205",
+        "fileSize": 7431,
+        "sha256": "9ca6a4f4f06ca14707db6057b7568d83346b16ab4f06b7ca3783f18ebbbec0fd",
         "downloadUrl": "./scrolls_shop/player-teleport.zip"
     },
     {
@@ -1148,7 +1407,7 @@
             "zh": "世界安全与防爆守护",
             "en": "Safe World & Anti-Grief"
         },
-        "version": "2.0.0",
+        "version": "2.0.1",
         "author": "4YStudio",
         "description": {
             "zh": "纯净与轻量服务器的世界防护守护者。自动下发与维护生物防爆规则 (禁止苦力怕/末影人破坏方块与地形)，防止火灾蔓延，并实时监控 TNT 爆炸与凋灵破坏日志，守护建筑心血。",
@@ -1203,10 +1462,12 @@
             "world.gamerules.get",
             "events.world.explosion",
             "events.player.join",
-            "messages.send"
+            "messages.send",
+            "events.server.start",
+            "messages.sound"
         ],
-        "fileSize": 2675,
-        "sha256": "a3fd474a54323b4164f281fdbe2a3793967c090af5f70df1b426f6f7f267ad97",
+        "fileSize": 3003,
+        "sha256": "617ed52abca84974191a0eec8d4ac2cf7c43193067d88ccb1d120865ee1dbfdb",
         "downloadUrl": "./scrolls_shop/safe-world.zip"
     },
     {

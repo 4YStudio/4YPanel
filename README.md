@@ -44,7 +44,7 @@ A lightweight, modern, and high-performance Minecraft server web management pane
 | 🧱 **全架构原生支持** | 完整覆盖**官方原版 (Vanilla)**、**现代插件服 (Paper / Purpur / Spigot)** 与 **模组服 (Fabric / Forge / NeoForge)**，向导式一键安装与多架构智能自适应 |
 | 🧩 **扩展与生态管理** | 智能识别当前架构：插件服对应 `plugins/` 目录，模组服对应 `mods/` 目录；内置 `plugin.yml` 元数据解析与无损 `.jar.disabled` 启禁用 |
 | 🎮 **Modrinth 市场集成** | 全架构生态打通：模组服智能搜索安装 Mod，插件服智能搜索安装 Paper/Purpur/Spigot/Bukkit 插件，一键直装与自动分流目录 |
-| 📜 **卷轴系统 (自动化脚本)** | 3.1 全新 Scroll Bridge 五层兼容层：语义 API + 能力感知 + 强制契约，全核心通用、零客户端模组、免崩服（进服迎宾、扫地姬、成长中心、阵亡坐标等 10 个官方卷轴） |
+| 📜 **卷轴系统 (自动化脚本)** | 3.1.1 全新 Scroll Bridge 五层兼容层：语义 API + 能力感知 + 强制契约，全核心通用、零客户端模组、免崩服（进服迎宾、扫地姬、成长中心、阵亡坐标等 10 个官方卷轴） |
 | 📊 **实时监控** | 实时查看服务器状态、CPU/内存使用率和控制台输出 |
 | 📁 **文件管理** | 支持在线上传、下载、编辑和解压文件，内置代码编辑器与高精度折行搜索 |
 | 🔧 **侧边栏自定义** | 拖拽排序和显示/隐藏侧边栏项目，且随选中的实例架构自适应展示管理项 |
@@ -69,7 +69,7 @@ A lightweight, modern, and high-performance Minecraft server web management pane
 
 ### 📜 卷轴系统 (Scroll Automation)
 
-面板独创的 **「卷轴 (Scroll)」** 自动化脚本系统，3.1 版本升级为 **Scroll Bridge 兼容层架构**：无需在服务端常驻任何 Mod 或插件，玩家使用官方原版客户端即可体验，纯净服、模组服、插件服全架构通用。
+面板独创的 **「卷轴 (Scroll)」** 自动化脚本系统，3.1.1 版本升级为 **Scroll Bridge 兼容层架构**：无需在服务端常驻任何 Mod 或插件，玩家使用官方原版客户端即可体验，纯净服、模组服、插件服全架构通用。
 
 - **🧩 Scroll Bridge 强制兼容层**：卷轴与 MC 实例之间的唯一通道，提供 **语义 API**（玩家 / 世界 / 服务器 / 消息 / 事件 / 存储），不再暴露 `sendCommand`、`onLog` 等直通接口；自动按 **MSMP → RCON → 数据包采样器 → 扩展适配器 → 内部 Legacy** 五层降级适配
 - **🧠 能力感知与版本解耦**：卷轴通过 `scroll.mc` 感知 MC 版本/加载器，通过 `scroll.capabilities` 查询真实可用能力并自行降级；`requires / optional` 声明在加载时强校验，缺失必需能力会拒绝启用并展示原因
@@ -217,7 +217,7 @@ Whether it's a personal server or a small community, **4YPanel** provides you wi
 | 🧱 **Universal Multi-Architecture** | Native support for **Vanilla**, **Paper / Purpur / Spigot**, and **Fabric / Forge / NeoForge** with one-click setup wizards and auto-adaptation |
 | 🧩 **Extension & Ecosystem Manager** | Architecture-aware isolation: `plugins/` for plugin servers and `mods/` for modded servers; built-in `plugin.yml` metadata parsing and non-destructive `.jar.disabled` toggle |
 | 🎮 **Modrinth Marketplace Integration** | Seamless dual ecosystem: search & install Mods for modded servers and Bukkit/Spigot/Paper plugins for plugin servers with automated target directory routing |
-| 📜 **Scroll System (Automation)** | New 3.1 Scroll Bridge: five-layer auto fallback, semantic API + honest capabilities, mandatory manifest v1 contract, zero client mods, 10 official scrolls (welcome, growth center, death coords, etc.) |
+| 📜 **Scroll System (Automation)** | New 3.1.1 Scroll Bridge: five-layer auto fallback, semantic API + honest capabilities, mandatory manifest v1 contract, zero client mods, 10 official scrolls (welcome, growth center, death coords, etc.) |
 | 📊 **Dashboard** | Real-time server status, CPU/RAM usage, and console output |
 | 📁 **File Manager** | Web-based file management with upload, download, edit, and unzip capabilities, featuring an advanced code editor and wrap-aware text search |
 | 🔧 **Customizable Sidebar** | Drag-and-drop to reorder sidebar items, toggle visibility, and auto-adapt items based on the active server's architecture |
@@ -242,7 +242,7 @@ Whether it's a personal server or a small community, **4YPanel** provides you wi
 
 ### 📜 Scroll Automation System
 
-The exclusive **Scroll (卷轴)** automation script system has been rebuilt around the **Scroll Bridge** architecture in 3.1: no persistent server mod or plugin is required, players can stay on a vanilla client, and it works across Vanilla, Fabric, Forge, NeoForge, Paper, and Purpur.
+The exclusive **Scroll (卷轴)** automation script system has been rebuilt around the **Scroll Bridge** architecture in 3.1.1: no persistent server mod or plugin is required, players can stay on a vanilla client, and it works across Vanilla, Fabric, Forge, NeoForge, Paper, and Purpur.
 
 - **🧩 Mandatory Scroll Bridge**: the only channel between scrolls and the MC instance, exposing a **semantic API** (players / world / server / messages / events / storage) with no raw passthrough APIs (`sendCommand`, `onLog`, etc.); automatically falls back through **MSMP → RCON → datapack sampler → extension adapter → internal Legacy**
 - **🧠 Honest capability awareness**: `scroll.mc` reports MC version/loader and `scroll.capabilities` exposes truly available capabilities; missing capabilities are degraded by the scroll itself. `requires / optional` declarations are validated at load; missing required capabilities prevent enabling and show the reason

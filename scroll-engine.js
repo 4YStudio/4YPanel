@@ -479,6 +479,35 @@ class ScrollEngine {
     }
 
     /**
+     * 获取卷轴通过 registerService 暴露的命名服务
+     */
+    getScrollService(instanceId, serviceName) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const name = String(serviceName || '').trim();
+        if (!name) return null;
+        const holder = this.instanceHolders.get(iid);
+        if (!holder || !holder.services) return null;
+        const entry = holder.services.get(name);
+        return entry && entry.service ? entry.service : null;
+    }
+
+    /**
+     * 获取指定卷轴注册的通用操作面板服务（约定服务实现 getPanel + invokePanelAction）。
+     * 面板不感知具体卷轴业务，只按卷轴自己声明的描述渲染与调用。
+     */
+    getScrollPanelService(instanceId, scrollId) {
+        const iid = instanceId || this.getActiveInstanceId() || 'default';
+        const holder = this.instanceHolders.get(iid);
+        if (!holder || !holder.services || !scrollId) return null;
+        for (const entry of holder.services.values()) {
+            if (!entry || entry.owner !== scrollId) continue;
+            const svc = entry.service;
+            if (svc && typeof svc.getPanel === 'function' && typeof svc.invokePanelAction === 'function') return svc;
+        }
+        return null;
+    }
+
+    /**
      * 获取（或创建）指定实例的兼容层运行时
      */
     getBridgeRuntime(instanceId) {
@@ -2424,10 +2453,14 @@ class ScrollEngine {
             command: [
                 'messages.send', 'messages.actionbar', 'messages.title', 'messages.sound', 'messages.broadcast', 'messages.dialog',
                 'commands.register',
-                'players.give', 'players.teleport', 'players.kick', 'players.effect', 'players.setGameMode', 'players.clearInventory', 'players.countItem', 'players.removeItem',
+                'players.give', 'players.teleport', 'players.kick', 'players.effect', 'players.damage', 'players.setGameMode', 'players.clearInventory', 'players.countItem', 'players.removeItem',
                 'players.addExperience', 'players.clearEffects', 'players.setSpawn',
                 'world.time.set', 'world.time.add', 'world.time.setDay', 'world.time.setNight', 'world.time.isDay',
                 'world.weather.set', 'world.gamerules', 'world.setGamerule', 'world.clearItems',
+                'world.entities.spawn', 'world.entities.query', 'world.entities.remove', 'world.entities.mount', 'world.entities.effect',
+                'world.chunks.forceLoad', 'world.chunks.release', 'world.chunks.isForceLoaded',
+                'world.terrain.findSurface',
+                'world.bossbar.show', 'world.bossbar.update', 'world.bossbar.clear',
                 'world.scoreboard.addObjective', 'world.scoreboard.removeObjective',
                 'world.scoreboard.setScore', 'world.scoreboard.getScore', 'world.scoreboard.resetScore', 'world.scoreboard.enableTrigger',
                 'world.teams.create', 'world.teams.remove', 'world.teams.setPrefix', 'world.teams.setSuffix',
@@ -2565,8 +2598,9 @@ class ScrollEngine {
 
         const raw = String(msg);
         const recentCommands = this.getRecentScrollCommands(iid);
-        // 快路径：既不在指令回显窗口内、也不含卷轴/Rcon 回显标记时直接放行，避免逐行切分与正则匹配
-        if (!recentCommands.length && !raw.includes('[卷轴]') && !raw.includes('[Rcon:')) return msg;
+        const hasRpcSaveLog = /RPC Connection #\d+: Save everything\./i.test(raw);
+        // 快路径：既不在指令回显窗口内、也不含卷轴/Rcon/内部存档日志标记时直接放行，避免逐行切分与正则匹配
+        if (!hasRpcSaveLog && !recentCommands.length && !raw.includes('[卷轴]') && !raw.includes('[Rcon:')) return msg;
         const eol = raw.includes('\r\n') ? '\r\n' : '\n';
         const hadTrailingNewline = /\r?\n$/.test(raw);
         const lines = raw.split(/\r?\n/);
@@ -2580,6 +2614,8 @@ class ScrollEngine {
             let body = cleanLine.replace(/^.*?\]:\s*/, '').replace(/^\[Not Secure\]\s*/i, '').replace(/^System chat:\s*/i, '').trim();
             // 面板内部 RCON 通道仅由卷轴兼容层使用：隐藏卷轴指令输出时，整行过滤 Rcon 指令反馈
             if (/^\[Rcon:/i.test(body)) continue;
+            // 隐藏 MSMP server/save 内部 RPC 存档日志（不影响原始日志文件与卷轴事件）
+            if (/^RPC Connection #\d+: Save everything\./i.test(body)) continue;
             if (recentCommands.length && body) {
                 if (SCROLL_COMMAND_RESPONSE_RULES.some(rule => rule.pattern.test(body) && (!rule.command || recentCommands.some(item => rule.command.test(item.command))))) continue;
             }
@@ -3109,6 +3145,7 @@ class ScrollEngine {
                 config: manifest.config || {},
                 configSchema: manifest.configSchema || [],
                 permissions: Array.isArray(manifest.permissions) ? manifest.permissions : [],
+                hasPanel: !!this.getScrollPanelService(instanceId, scrollId),
                 riskWarnings: record && Array.isArray(record.riskWarnings) ? record.riskWarnings : [],
                 dependencies: Array.isArray(manifest.dependencies) ? manifest.dependencies : [],
                 entry: resolveScrollEntryRel(manifest),
@@ -3370,6 +3407,37 @@ class ScrollEngine {
     registerRoutes(app, requireAuth, withInstance, requirePermission) {
         const router = require('express').Router();
         const scrollGuard = (typeof requirePermission === 'function') ? requirePermission('instance.properties') : requireAuth;
+
+        // 0. 通用卷轴操作面板 API：面板只按卷轴自己声明的 getPanel 描述渲染与调用，不硬编码任何具体卷轴
+        router.get('/:id/panel', scrollGuard, withInstance, async (req, res) => {
+            const id = sanitizeScrollId(req.params.id);
+            if (!id) return res.status(400).json({ error: '无效的卷轴 ID' });
+            const svc = this.getScrollPanelService(req.instanceId, id);
+            if (!svc) return res.status(404).json({ error: '该卷轴未提供操作面板，或尚未启用/加载完成' });
+            try {
+                const panel = await svc.getPanel();
+                res.json({ success: true, panel });
+            } catch (err) {
+                res.status(500).json({ error: err && err.message ? err.message : String(err) });
+            }
+        });
+        router.post('/:id/panel/:action', scrollGuard, withInstance, async (req, res) => {
+            const id = sanitizeScrollId(req.params.id);
+            const action = String(req.params.action || '').trim();
+            if (!id) return res.status(400).json({ error: '无效的卷轴 ID' });
+            if (!/^[A-Za-z0-9_-]{1,48}$/.test(action)) return res.status(400).json({ error: '无效的操作名称' });
+            const svc = this.getScrollPanelService(req.instanceId, id);
+            if (!svc) return res.status(404).json({ error: '该卷轴未提供操作面板，或尚未启用/加载完成' });
+            try {
+                const body = req.body && typeof req.body === 'object' ? req.body : {};
+                const values = body.values && typeof body.values === 'object' ? body.values : {};
+                const result = await svc.invokePanelAction(action, values);
+                const panel = (result && result.panel) ? result.panel : await svc.getPanel();
+                res.json({ success: !result || result.ok !== false, ...(result || {}), panel });
+            } catch (err) {
+                res.status(500).json({ success: false, error: err && err.message ? err.message : String(err) });
+            }
+        });
 
         // 1. 获取当前实例的所有卷轴
         router.get('/', scrollGuard, withInstance, (req, res) => {

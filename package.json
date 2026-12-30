@@ -1,6 +1,6 @@
 {
   "name": "4ypanel",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "4YPanel - A modern, lightweight, high-performance web panel for Minecraft servers.",
   "main": "index.js",
   "bin": "server.js",
@@ -14,7 +14,7 @@
     "create:scroll": "node scripts/create-scroll.js",
     "sim:scroll": "node scripts/scroll-simulator.js",
     "lint:scroll": "node scripts/lint-scroll.js",
-    "test:scroll": "node scripts/test-scroll-bridge.js && node scripts/test-scroll-bridge-m2.js && node scripts/test-scroll-bridge-m3.js && node scripts/test-scroll-bridge-m4.js && node scripts/test-scroll-bridge-m5.js && node scripts/test-scroll-bridge-m6.js && node scripts/test-scroll-bridge-m7.js && node scripts/test-scroll-bridge-m8.js && node scripts/test-scroll-bridge-m9.js && node scripts/test-scroll-bridge-m10.js && node scripts/test-scroll-bridge-m11.js && node scripts/test-scroll-bridge-m12.js && node scripts/test-scroll-bridge-m13.js && node scripts/test-scroll-bridge-m14.js"
+    "test:scroll": "node scripts/test-scroll-bridge.js && node scripts/test-scroll-bridge-m2.js && node scripts/test-scroll-bridge-m3.js && node scripts/test-scroll-bridge-m4.js && node scripts/test-scroll-bridge-m5.js && node scripts/test-scroll-bridge-m6.js && node scripts/test-scroll-bridge-m7.js && node scripts/test-scroll-bridge-m8.js && node scripts/test-scroll-bridge-m9.js && node scripts/test-scroll-bridge-m10.js && node scripts/test-scroll-bridge-m11.js && node scripts/test-scroll-bridge-m12.js && node scripts/test-scroll-bridge-m13.js && node scripts/test-scroll-bridge-m14.js && node scripts/test-scroll-bridge-m15.js && node scripts/test-scroll-bridge-m16.js && node scripts/test-scroll-bridge-m17.js"
   },
   "keywords": [
     "minecraft",

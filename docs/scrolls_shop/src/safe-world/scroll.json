@@ -4,7 +4,7 @@
         "zh": "世界安全与防爆守护",
         "en": "Safe World & Anti-Grief"
     },
-    "version": "2.0.0",
+    "version": "2.0.1",
     "author": "4YStudio",
     "description": {
         "zh": "纯净与轻量服务器的世界防护守护者。自动下发与维护生物防爆规则 (禁止苦力怕/末影人破坏方块与地形)，防止火灾蔓延，并实时监控 TNT 爆炸与凋灵破坏日志，守护建筑心血。",
@@ -54,7 +54,9 @@
         "world.gamerules.get",
         "events.world.explosion",
         "events.player.join",
-        "messages.send"
+        "messages.send",
+        "events.server.start",
+        "messages.sound"
     ],
     "permissions": [
         "command",

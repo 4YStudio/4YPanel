@@ -29,6 +29,7 @@ const PluginLoader = require('./plugin-loader');
 const { FileSessionStore } = require('./session-store');
 const { adaptCommand, normalizeMinecraftLogLine, getServerVersion, getRequiredJavaVersion, parseJavaFeatureVersion } = require('./mc-compat.js');
 const sharp = require('sharp');
+const { readOnlineInventoryNbt } = require('./player-inventory-live.js');
 // 限制 sharp 底层 libvips C++ 原生缓存与并发线程数，避免占用 50MB+ 原生内存常驻
 try {
     sharp.cache({ memory: 5, files: 5, items: 10 });
@@ -36,9 +37,9 @@ try {
 } catch (_) {}
 
 const pkgInfo = (() => {
-    try { return require('./package.json'); } catch (e) { return { version: '3.1.0' }; }
+    try { return require('./package.json'); } catch (e) { return { version: '3.1.1' }; }
 })();
-const APP_VERSION = pkgInfo.version || '3.1.0';
+const APP_VERSION = pkgInfo.version || '3.1.1';
 const STARTUP_TIME = Date.now();
 const APP_CODENAME = 'Universal Multi-Architecture Support';
 const MODRINTH_UA = `CloudSpeak/4YPanel/${APP_VERSION} (henvei@cloudspeak.com)`;
@@ -114,6 +115,112 @@ function extractComponentText(value) {
     return String(value);
 }
 
+function decodeMaybeJsonValue(value) {
+    if (typeof value !== 'string') return value;
+    const t = value.trim();
+    if (!t || (t[0] !== '{' && t[0] !== '[')) return value;
+    try { return JSON.parse(t); } catch (_) { return value; }
+}
+
+// NBTReader 将 TAG_List 解析为 { type, value: [] } 包装；统一解包为普通数组
+function unwrapNbtList(value) {
+    const v = decodeMaybeJsonValue(value);
+    if (v && typeof v === 'object' && !Array.isArray(v) && Array.isArray(v.value)) return v.value;
+    return v;
+}
+
+function collectEnchantmentsInto(raw, out) {
+    if (!raw || typeof raw !== 'object') return;
+    const rawUnwrapped = unwrapNbtList(raw);
+    const source = rawUnwrapped && rawUnwrapped.levels !== undefined ? unwrapNbtList(rawUnwrapped.levels)
+        : (rawUnwrapped && rawUnwrapped.enchantments !== undefined ? unwrapNbtList(rawUnwrapped.enchantments) : rawUnwrapped);
+    if (Array.isArray(source)) {
+        for (const e of source) {
+            if (!e || typeof e !== 'object') continue;
+            const id = e.id || e.enchantment || e['minecraft:enchantment'] || '';
+            const lvl = toNumberSafe(e.lvl !== undefined ? e.lvl : (e.level !== undefined ? e.level : 0), 0);
+            if (id) out.push({ id: String(id), lvl });
+        }
+        return;
+    }
+    if (source && typeof source === 'object') {
+        for (const [k, v] of Object.entries(source)) {
+            if (typeof v === 'number' || typeof v === 'bigint') out.push({ id: String(k), lvl: toNumberSafe(v, 0) });
+        }
+    }
+}
+
+function parseLoreComponentList(raw) {
+    const value = unwrapNbtList(raw);
+    const out = [];
+    if (Array.isArray(value)) {
+        for (const item of value) {
+            const text = extractComponentText(decodeMaybeJsonValue(item));
+            if (text) out.push(String(text));
+        }
+        return out;
+    }
+    const one = extractComponentText(value);
+    if (one) {
+        for (const line of String(one).split(/\r?\n/)) if (line) out.push(line);
+    }
+    return out;
+}
+
+function parseAttributeModifierList(raw) {
+    const value = unwrapNbtList(raw);
+    const out = [];
+    if (!value || typeof value !== 'object') return out;
+    const mods = Array.isArray(value) ? value : unwrapNbtList(value.modifiers);
+    const list = Array.isArray(mods) ? mods : [];
+    for (const mod of list) {
+        if (!mod || typeof mod !== 'object') continue;
+        let type = mod.type || mod.attribute || mod.id || mod.name || '';
+        if (typeof type === 'object' && type) type = type.id || type.attribute || '';
+        if (!type) continue;
+        const amount = toNumberSafe(mod.amount !== undefined ? mod.amount : mod.value, 0);
+        out.push({
+            type: String(type),
+            amount,
+            operation: mod.operation ? String(mod.operation) : 'add_value',
+            slot: mod.slot ? String(mod.slot) : (mod.slots ? String(mod.slots) : '')
+        });
+    }
+    return out;
+}
+
+function parsePotionContents(raw) {
+    const value = unwrapNbtList(raw);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const out = { potion: null, customEffects: [] };
+    if (typeof value.potion === 'string' && value.potion) out.potion = value.potion;
+    const ce = unwrapNbtList(value.custom_effects);
+    const ef = unwrapNbtList(value.effects);
+    const list = Array.isArray(ce) ? ce : (Array.isArray(ef) ? ef : []);
+    for (const e of list) {
+        if (!e || typeof e !== 'object') continue;
+        let id = e.id || e.effect || e.type || (e.effect && typeof e.effect === 'object' ? e.effect.id : '');
+        if (typeof id === 'object' && id) id = id.id || '';
+        if (!id) continue;
+        out.customEffects.push({
+            id: String(id),
+            amplifier: toNumberSafe(e.amplifier, 0),
+            duration: toNumberSafe(e.duration, 0)
+        });
+    }
+    if (!out.potion && !out.customEffects.length) return null;
+    return out;
+}
+
+function parseFoodComponent(raw) {
+    const value = unwrapNbtList(raw);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const nutrition = value.nutrition !== undefined ? toNumberSafe(value.nutrition, 0) : null;
+    const saturation = value.saturation !== undefined ? toNumberSafe(value.saturation, 0) : null;
+    if (nutrition === null && saturation === null) return null;
+    return { nutrition: nutrition === null ? 0 : nutrition, saturation: saturation === null ? 0 : saturation };
+}
+
 function parseNbtItemStack(raw, fallbackSlot = 0) {
     if (!raw || typeof raw !== 'object') return null;
     // 兼容旧的 {type, value} 包装结构以及普通 compound
@@ -159,46 +266,64 @@ function parseNbtItemStack(raw, fallbackSlot = 0) {
     }
 
     const enchantments = [];
-    if (Array.isArray(components.Enchantments)) {
-        for (const e of components.Enchantments) {
-            if (!e || typeof e !== 'object') continue;
-            enchantments.push({
-                id: e.id || e.Id || '',
-                lvl: toNumberSafe(e.lvl !== undefined ? e.lvl : e.Level, 0)
-            });
-        }
+    collectEnchantmentsInto(components.Enchantments, enchantments);
+    collectEnchantmentsInto(components['minecraft:enchantments'], enchantments);
+    collectEnchantmentsInto(components.enchantments, enchantments);
+    collectEnchantmentsInto(components['minecraft:stored_enchantments'], enchantments);
+    collectEnchantmentsInto(components.stored_enchantments, enchantments);
+    // 按附魔 id 去重（保留最高等级），避免 stored_enchantments 与 enchantments 同时出现
+    const enchMap = new Map();
+    for (const e of enchantments) {
+        if (!e || !e.id) continue;
+        const prev = enchMap.get(e.id);
+        if (!prev || Number(e.lvl) > Number(prev.lvl)) enchMap.set(e.id, e);
     }
-    const modernEnch = components['minecraft:enchantments'] !== undefined ? components['minecraft:enchantments'] : components.enchantments;
-    if (modernEnch && typeof modernEnch === 'object') {
-        const levels = modernEnch.levels !== undefined ? modernEnch.levels : modernEnch;
-        if (Array.isArray(levels)) {
-            for (const e of levels) {
-                if (!e || typeof e !== 'object') continue;
-                enchantments.push({
-                    id: e.id || e.enchantment || e['minecraft:enchantment'] || '',
-                    lvl: toNumberSafe(e.lvl !== undefined ? e.lvl : e.level, 0)
-                });
-            }
-        } else if (typeof levels === 'object') {
-            for (const [k, v] of Object.entries(levels)) {
-                if (typeof v === 'number' || typeof v === 'bigint') {
-                    enchantments.push({ id: k, lvl: toNumberSafe(v, 0) });
-                }
-            }
-        }
+    const normalizedEnchantments = Array.from(enchMap.values());
+
+    const loreRaw = components['minecraft:lore'] !== undefined ? components['minecraft:lore'] : components.Lore;
+    const lore = parseLoreComponentList(loreRaw);
+    const unbreakable = components['minecraft:unbreakable'] !== undefined || components.Unbreakable !== undefined;
+    const maxDamageRaw = components['minecraft:max_damage'] !== undefined ? components['minecraft:max_damage'] : components.max_damage;
+    const maxDamage = maxDamageRaw !== undefined ? toNumberSafe(maxDamageRaw, 0) : null;
+    const attributes = parseAttributeModifierList(
+        components['minecraft:attribute_modifiers'] !== undefined
+            ? components['minecraft:attribute_modifiers']
+            : components.attribute_modifiers
+    );
+    const potion = parsePotionContents(
+        components['minecraft:potion_contents'] !== undefined
+            ? components['minecraft:potion_contents']
+            : components.potion_contents
+    );
+    const food = parseFoodComponent(
+        components['minecraft:food'] !== undefined ? components['minecraft:food'] : components.food
+    );
+    const rarityRaw = components['minecraft:rarity'] !== undefined ? components['minecraft:rarity'] : components.rarity;
+    const dyedRaw = components['minecraft:dyed_color'] !== undefined ? components['minecraft:dyed_color'] : components.dyed_color;
+    let dyedColor = null;
+    if (dyedRaw !== undefined && dyedRaw !== null) {
+        const dv = decodeMaybeJsonValue(dyedRaw);
+        const rgb = (typeof dv === 'object' && dv) ? (dv.rgb !== undefined ? dv.rgb : dv.color) : dv;
+        if (Number.isFinite(Number(rgb))) dyedColor = Number(rgb);
     }
 
-    return { id, count, slot, damage, displayName, enchantments };
+    return {
+        id, count, slot, damage, displayName,
+        enchantments: normalizedEnchantments,
+        lore,
+        unbreakable,
+        maxDamage,
+        attributes,
+        potion,
+        food,
+        rarity: rarityRaw !== undefined ? String(rarityRaw) : null,
+        dyedColor
+    };
 }
 
-function parsePlayerInventory(buffer) {
+function extractInventoryItems(nbt) {
     try {
-        const nbt = new NBTReader(buffer).readTag().value;
-        if (!nbt || typeof nbt !== 'object') {
-            console.log('[PlayerInventory] NBT root is null');
-            return null;
-        }
-
+        if (!nbt || typeof nbt !== 'object') return null;
         // 1. 背包列表：兼容旧版 Inventory(Count/tag) 与 26.x Inventory(count/components)
         const inventory = nbt.Inventory;
         let items = [];
@@ -241,6 +366,49 @@ function parsePlayerInventory(buffer) {
 
         result.sort((a, b) => a.slot - b.slot);
         return result;
+    } catch (e) {
+        console.error('[PlayerInventory] Parse error:', e.message, e.stack);
+        return null;
+    }
+}
+
+function nbtNumberValue(value) {
+    const v = (value && typeof value === 'object' && value.value !== undefined) ? value.value : value;
+    if (typeof v === 'bigint') return Number(v);
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    return null;
+}
+
+function extractPlayerSnapshot(nbt) {
+    const out = { health: null, food: null, pos: null, dimension: null };
+    if (!nbt || typeof nbt !== 'object') return out;
+    const health = nbtNumberValue(nbt.Health);
+    if (health !== null) out.health = Math.max(0, Math.round(health * 10) / 10);
+    const food = nbtNumberValue(nbt.foodLevel);
+    if (food !== null) out.food = Math.max(0, Math.min(20, Math.round(food)));
+    try {
+        const posRaw = unwrapNbtList(nbt.Pos);
+        if (Array.isArray(posRaw) && posRaw.length >= 3) {
+            const vals = posRaw.slice(0, 3).map(nbtNumberValue);
+            if (vals.every(v => v !== null)) out.pos = { x: vals[0], y: vals[1], z: vals[2] };
+        }
+    } catch (_) {}
+    try {
+        const dim = nbt.Dimension;
+        if (typeof dim === 'string') out.dimension = dim;
+        else if (dim && typeof dim === 'object' && typeof dim.value === 'string') out.dimension = dim.value;
+    } catch (_) {}
+    return out;
+}
+
+function parsePlayerInventory(buffer) {
+    try {
+        const nbt = new NBTReader(buffer).readTag().value;
+        if (!nbt || typeof nbt !== 'object') {
+            console.log('[PlayerInventory] NBT root is null');
+            return null;
+        }
+        return extractInventoryItems(nbt);
     } catch (e) {
         console.error('[PlayerInventory] Parse error:', e.message, e.stack);
         return null;
@@ -7176,12 +7344,122 @@ threaded_server_support=false
         onlinePlayers: Array.from(req.instState.onlinePlayers)
     }));
 
-    // Player Inventory API
+    // ==================== 玩家目录 / 原版统计辅助 ====================
+    const resolveServerLevelName = (instDir) => {
+        let levelName = 'world';
+        const propPath = path.join(instDir, 'server.properties');
+        if (fs.existsSync(propPath)) {
+            try {
+                const content = fs.readFileSync(propPath, 'utf8');
+                for (const line of content.split(/\r?\n/)) {
+                    if (line.trim().startsWith('level-name=')) {
+                        const v = (line.split('=')[1] || '').trim();
+                        if (v && !v.includes('..') && !/[\\/]/.test(v)) { levelName = v; break; }
+                    }
+                }
+            } catch (_) {}
+        }
+        return levelName;
+    };
+    const readJsonFileSafe = (file, fallback = null) => {
+        try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return fallback; }
+    };
+    const offlineUuidForName = (name) => {
+        try {
+            const hash = crypto.createHash('md5').update(`OfflinePlayer:${name}`).digest();
+            hash[6] = (hash[6] & 0x0f) | 0x30;
+            hash[8] = (hash[8] & 0x3f) | 0x80;
+            const hex = hash.toString('hex');
+            return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+        } catch (_) { return null; }
+    };
+    const lookupUuidByName = (instDir, name) => {
+        const lower = String(name || '').toLowerCase();
+        if (!lower) return null;
+        const uc = readJsonFileSafe(path.join(instDir, 'usercache.json'), []);
+        if (Array.isArray(uc)) {
+            const hit = uc.find(x => x && x.name && String(x.name).toLowerCase() === lower);
+            if (hit && hit.uuid) return String(hit.uuid);
+        }
+        for (const fn of ['ops.json', 'whitelist.json', 'banned-players.json']) {
+            const arr = readJsonFileSafe(path.join(instDir, fn), []);
+            if (Array.isArray(arr)) {
+                const hit = arr.find(x => x && x.name && String(x.name).toLowerCase() === lower);
+                if (hit && hit.uuid) return String(hit.uuid);
+            }
+        }
+        return null;
+    };
+    const resolvePlayerStatsFile = (instDir, uuid) => {
+        if (!uuid) return null;
+        const level = resolveServerLevelName(instDir);
+        const candidates = [
+            path.join(instDir, level, 'players', 'stats', `${uuid}.json`),
+            path.join(instDir, 'world', 'players', 'stats', `${uuid}.json`),
+            path.join(instDir, level, 'stats', `${uuid}.json`),
+            path.join(instDir, 'world', 'stats', `${uuid}.json`)
+        ];
+        return candidates.find(p => fs.existsSync(p)) || null;
+    };
+
+    // Player Inventory API（在线优先通过原版 RCON data get 实时读取；离线回退 playerdata 文件）
     app.get('/api/server/player-inventory/:name', requirePermission('instance.players'), withInstance, async (req, res) => {
         try {
             const playerName = sanitizePlayerName(req.params.name);
+            if (!playerName) return res.status(400).json({ error: '无效的玩家名' });
             const instDir = req.instDir;
 
+            const resolveUuid = () => {
+                const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(playerName) || /^[0-9a-f]{32}$/i.test(playerName);
+                if (isUuid) return playerName;
+                const userCachePath = path.join(instDir, 'usercache.json');
+                if (fs.existsSync(userCachePath)) {
+                    try {
+                        const userCache = fs.readJsonSync(userCachePath);
+                        if (Array.isArray(userCache)) {
+                            const entry = userCache.find(u => u && sanitizePlayerName(u.name).toLowerCase() === playerName.toLowerCase());
+                            if (entry) return entry.uuid;
+                        }
+                    } catch (e) {}
+                }
+                return null;
+            };
+
+            // 1) 在线玩家：RCON data get entity <player> Inventory / equipment 实时读取（无需等待存档）
+            let onlineName = null;
+            try {
+                const online = req.instState && req.instState.onlinePlayers;
+                if (online && typeof online[Symbol.iterator] === 'function') {
+                    for (const n of online) {
+                        if (String(n || '').toLowerCase() === playerName.toLowerCase()) { onlineName = String(n); break; }
+                    }
+                }
+            } catch (_) {}
+            if (onlineName) {
+                try {
+                    const live = await readOnlineInventoryNbt(instDir, onlineName);
+                    const items = extractInventoryItems({ Inventory: live.inventory, equipment: live.equipment });
+                    if (!items) throw new Error('实时背包解析失败');
+                    return res.json({
+                        player: onlineName,
+                        uuid: resolveUuid(),
+                        items,
+                        selectedSlot: live.selectedSlot,
+                        health: live.health,
+                        food: live.food,
+                        pos: live.pos,
+                        dimension: live.dimension,
+                        lastSeenAt: Date.now(),
+                        online: true,
+                        live: true,
+                        source: 'rcon'
+                    });
+                } catch (liveErr) {
+                    console.warn(`[PlayerInventory] 在线实时读取失败(${onlineName})，回退存档文件:`, liveErr && liveErr.message ? liveErr.message : liveErr);
+                }
+            }
+
+            // 2) 离线玩家 / 实时读取失败：读取 playerdata .dat 存档
             // Get level-name from server.properties
             let levelName = 'world';
             const propPath = path.join(instDir, 'server.properties');
@@ -7197,24 +7475,7 @@ threaded_server_support=false
                 } catch (e) {}
             }
 
-            // Get UUID from usercache.json or direct UUID string
-            let uuid = null;
-            const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(playerName) || /^[0-9a-f]{32}$/i.test(playerName);
-            if (isUuid) {
-                uuid = playerName;
-            } else {
-                const userCachePath = path.join(instDir, 'usercache.json');
-                if (fs.existsSync(userCachePath)) {
-                    try {
-                        const userCache = fs.readJsonSync(userCachePath);
-                        if (Array.isArray(userCache)) {
-                            const entry = userCache.find(u => u && sanitizePlayerName(u.name).toLowerCase() === playerName.toLowerCase());
-                            if (entry) uuid = entry.uuid;
-                        }
-                    } catch (e) {}
-                }
-            }
-
+            const uuid = resolveUuid();
             if (!uuid) {
                 return res.status(404).json({ error: 'Player not found in usercache' });
             }
@@ -7242,13 +7503,193 @@ threaded_server_support=false
                     decompressed = compressed;
                 }
             }
-            const inventory = parsePlayerInventory(decompressed);
+            let inventory = null;
+            let snapshot = { health: null, food: null, pos: null, dimension: null };
+            try {
+                const nbtRoot = new NBTReader(decompressed).readTag().value;
+                inventory = extractInventoryItems(nbtRoot);
+                snapshot = extractPlayerSnapshot(nbtRoot);
+            } catch (_) {
+                inventory = parsePlayerInventory(decompressed);
+            }
 
             if (!inventory) {
                 return res.status(500).json({ error: 'Failed to parse player inventory' });
             }
 
-            res.json({ player: playerName, uuid, items: inventory });
+            let lastSeenAt = null;
+            try { lastSeenAt = fs.statSync(playerDataPath).mtimeMs; } catch (_) {}
+            const response = {
+                player: playerName,
+                uuid,
+                items: inventory,
+                selectedSlot: null,
+                health: snapshot.health,
+                food: snapshot.food,
+                pos: snapshot.pos,
+                dimension: snapshot.dimension,
+                lastSeenAt,
+                online: !!onlineName,
+                live: false,
+                source: 'file'
+            };
+            if (onlineName) response.warning = '实时读取失败，已回退上次存档文件';
+            res.json(response);
+        } catch (e) {
+            res.status(500).json({ error: e.message });
+        }
+    });
+
+    // 全部进入过服务器的玩家（在线 + 离线）：在线优先，带最近活动时间
+    app.get('/api/server/players', requirePermission('instance.players'), withInstance, async (req, res) => {
+        try {
+            const instDir = req.instDir;
+            const level = resolveServerLevelName(instDir);
+            const entries = new Map(); // uuid -> { uuid, name, online, lastSeenAt, hasStats, hasPlayerData }
+            const nameToUuid = new Map();
+            const uuidToName = new Map();
+            const registerName = (uuid, name) => {
+                if (!uuid || !name) return;
+                const u = String(uuid).toLowerCase();
+                uuidToName.set(u, String(name));
+                nameToUuid.set(String(name).toLowerCase(), u);
+            };
+            const ensure = (uuid) => {
+                const u = String(uuid || '').toLowerCase();
+                if (!u) return null;
+                if (!entries.has(u)) entries.set(u, {
+                    uuid: u, name: uuidToName.get(u) || u.slice(0, 8), online: false,
+                    lastSeenAt: null, hasStats: false, hasPlayerData: false
+                });
+                return entries.get(u);
+            };
+            // 1) usercache.json
+            const uc = readJsonFileSafe(path.join(instDir, 'usercache.json'), []);
+            if (Array.isArray(uc)) {
+                for (const it of uc) {
+                    if (!it || !it.uuid || !it.name) continue;
+                    registerName(it.uuid, it.name);
+                    ensure(it.uuid);
+                }
+            }
+            // 管理员/白名单/封禁列表中的名称映射（仅补充名称，不主动加入“进入过服务器”列表）
+            for (const fn of ['ops.json', 'whitelist.json', 'banned-players.json']) {
+                const arr = readJsonFileSafe(path.join(instDir, fn), []);
+                if (Array.isArray(arr)) {
+                    for (const it of arr) if (it && it.uuid && it.name) registerName(it.uuid, it.name);
+                }
+            }
+            // 2) online players（以实际在线名单为准，排在最前）
+            const onlineNames = [];
+            try {
+                if (req.instState && req.instState.onlinePlayers) {
+                    for (const n of req.instState.onlinePlayers) {
+                        const nm = sanitizePlayerName(String(n || ''));
+                        if (nm) onlineNames.push(nm);
+                    }
+                }
+            } catch (_) {}
+            for (const nm of onlineNames) {
+                let uuid = lookupUuidByName(instDir, nm);
+                if (!uuid) uuid = offlineUuidForName(nm);
+                if (uuid) {
+                    registerName(uuid, nm);
+                    const e = ensure(uuid);
+                    e.name = nm;
+                    e.online = true;
+                    e.lastSeenAt = Date.now();
+                }
+            }
+            const knownList = () => Array.from(entries.values());
+            // 3) playerdata 文件（进入过服务器的离线玩家）
+            const dataDirs = [
+                path.join(instDir, level, 'players', 'data'),
+                path.join(instDir, level, 'playerdata'),
+                path.join(instDir, 'world', 'players', 'data'),
+                path.join(instDir, 'world', 'playerdata')
+            ];
+            for (const dir of dataDirs) {
+                if (!fs.existsSync(dir)) continue;
+                let files = [];
+                try { files = fs.readdirSync(dir); } catch (_) { continue; }
+                for (const file of files) {
+                    if (!file.toLowerCase().endsWith('.dat')) continue;
+                    const uuid = file.slice(0, -4);
+                    if (!/^[0-9a-f-]{32,36}$/i.test(uuid)) continue;
+                    const e = ensure(uuid);
+                    if (!e) continue;
+                    e.hasPlayerData = true;
+                    try {
+                        const mt = fs.statSync(path.join(dir, file)).mtimeMs;
+                        if (!e.lastSeenAt || mt > e.lastSeenAt) e.lastSeenAt = mt;
+                    } catch (_) {}
+                }
+            }
+            // 4) stats 文件（也作为已知玩家来源）
+            const statsDirs = [
+                path.join(instDir, level, 'players', 'stats'),
+                path.join(instDir, level, 'stats'),
+                path.join(instDir, 'world', 'players', 'stats'),
+                path.join(instDir, 'world', 'stats')
+            ];
+            for (const dir of statsDirs) {
+                if (!fs.existsSync(dir)) continue;
+                let files = [];
+                try { files = fs.readdirSync(dir); } catch (_) { continue; }
+                for (const file of files) {
+                    if (!file.toLowerCase().endsWith('.json')) continue;
+                    const uuid = file.slice(0, -5);
+                    if (!/^[0-9a-f-]{32,36}$/i.test(uuid)) continue;
+                    const e = ensure(uuid);
+                    if (!e) continue;
+                    e.hasStats = true;
+                    try {
+                        const mt = fs.statSync(path.join(dir, file)).mtimeMs;
+                        if (!e.lastSeenAt || mt > e.lastSeenAt) e.lastSeenAt = mt;
+                    } catch (_) {}
+                }
+            }
+            const players = knownList().map(e => ({
+                ...e,
+                name: uuidToName.get(e.uuid) || e.name
+            })).filter(e => e.name && !/^(?:pg_ui|pg_mob_kills|#ready)$/i.test(e.name));
+            const onlineLower = new Set(onlineNames.map(n => n.toLowerCase()));
+            for (const p of players) p.online = onlineLower.has(p.name.toLowerCase());
+            players.sort((a, b) => {
+                if (a.online !== b.online) return a.online ? -1 : 1;
+                const ta = Number(a.lastSeenAt) || 0, tb = Number(b.lastSeenAt) || 0;
+                if (ta !== tb) return tb - ta;
+                return String(a.name).localeCompare(String(b.name), 'zh-CN');
+            });
+            res.json({ players, onlineCount: onlineNames.length, total: players.length });
+        } catch (e) {
+            res.status(500).json({ error: e.message });
+        }
+    });
+
+    // 原版统计信息（player stats JSON）
+    app.get('/api/server/player-stats/:name', requirePermission('instance.players'), withInstance, async (req, res) => {
+        try {
+            const playerName = sanitizePlayerName(req.params.name);
+            if (!playerName) return res.status(400).json({ error: '无效的玩家名' });
+            const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(playerName) || /^[0-9a-f]{32}$/i.test(playerName);
+            let uuid = isUuid ? playerName : lookupUuidByName(req.instDir, playerName);
+            if (!uuid) {
+                // 在线玩家可能尚未写入 usercache：尝试离线 UUID 与在线玩家对应
+                uuid = offlineUuidForName(playerName);
+            }
+            const statsFile = resolvePlayerStatsFile(req.instDir, uuid);
+            if (!statsFile) return res.status(404).json({ error: '暂无该玩家的原版统计文件（玩家可能尚未保存过统计数据）' });
+            const parsed = readJsonFileSafe(statsFile, null);
+            if (!parsed || typeof parsed !== 'object') return res.status(500).json({ error: '统计文件解析失败' });
+            const stat = fs.statSync(statsFile);
+            res.json({
+                player: playerName,
+                uuid,
+                updatedAt: stat.mtimeMs,
+                dataVersion: parsed.DataVersion || null,
+                stats: (parsed.stats && typeof parsed.stats === 'object') ? parsed.stats : {}
+            });
         } catch (e) {
             res.status(500).json({ error: e.message });
         }
@@ -7289,7 +7730,192 @@ threaded_server_support=false
 
     // 统一玩家头像 API（正版账号走 Mojang 官方 UUID + 正版皮肤源；第三方账号走 LittleSkin；磁盘缓存 + 并发去重）
     const _avatarCacheDir = path.join(__dirname, 'data', 'avatar_cache');
-    const { resolveAvatarImage, detectImageMime, AVATAR_CACHE_VERSION } = require('./avatar-resolver.js');
+    const { resolveAvatarImage, detectImageMime, AVATAR_CACHE_VERSION, lookupMojangProfile } = require('./avatar-resolver.js');
+
+    // 完整玩家皮肤（64x64 PNG）代理，用于面板内 3D 玩家模型；不依赖服务端模组
+    // 官方接口 → 官方接口代理节点 → LittleSkin；拒绝把默认 Steve/Alex 皮肤当作玩家皮肤返回
+    const DEFAULT_SKIN_RAW_HASHES = new Set([
+        'a624fd2823a53aeef2f5be22795373e4ebc47767b873dd3f30c7ba708ffd5859',
+        'd0a2be192a0c09584bca07cd871aabc82741204a146971f2c80d648e9c90295c',
+        '2ae937d95d733832f54cafdbc678cc2a9164fdc6f459bc4cf9b8f71eaddf9d8e',
+        '0cc7be4437d95b367858487d23fd52dcd95da4cfe9bbb19ee9f154d8dbbf06b0',
+        '1a5c2a17187494b9fc3bae6f2fa239cc106d7792d95501830ca89a9d16d148d3',
+        '7083ad50a9eeb7b3835ac2a37c69af14586aa9c8268e5b68ce7522e4adae597e',
+        '6fc2ea5aa6c6ccc2de7177f61be91b2d454ca5d884c4bfce7ed23c4431f05d28',
+        '09bfdaa149bd8819f91f56e96a6b5819a7e1ebfdb8396d5c90eecea37405bf4f',
+        'bdc85d0f191c61273c03f8c79acdec34391608e5638aafe502a5f5b234635a08',
+        '8c3152db9077a1bc087ff1d344a73e1f7d92c862b124d499aae5af0e44f2058d',
+        '1b0130c81d9ecb8ac2c407cb563694e8e937a1b75effdd0ff744fa3149e44443',
+        '4a8e842bf3c434f3d8bd6f3d0c88999691cbf1a1b20ed0b92c4270a6e9adc9bc',
+        '9c29c65cb53ab2c0ebb1443723f2175c745b8eb21a70887278b388324b1433ed',
+        'f838de11394b5f1b73e6f04f82c03b476adb750446008e5ef774c98773acc906',
+        'a4040285f74165973a81228216ed739665ef5ef8dbad1a4b5b42091731f5a6d9',
+        'c1c3474985ecd2c523ca53e9126a365348b39c7d6a3a03adf896041c8d1c3c69',
+        '6824578e43651f2553dfe959aa3ce4e37786f94ccc5f44785ae5bfc4238cd40a',
+        '2ce1ae8714ea32dfee169454c2973ad9c3f82b9abeb4ff19ec2e1bf491149efd'
+    ]);
+    const _playerSkinCache = new Map(); // name(lower) -> { buf, at }
+    const _playerSkinInflight = new Map();
+    const _skinCacheDir = path.join(DATA_DIR, 'skin_cache');
+    function isValidSkinPng(buf) {
+        if (!buf || buf.length < 120 || buf.length > 2 * 1024 * 1024) return false;
+        if (!(buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47)) return false;
+        try {
+            const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20);
+            return (w === 64 && (h === 64 || h === 32));
+        } catch (_) { return false; }
+    }
+    async function isDefaultSkinBuffer(buf) {
+        try {
+            const { data, info } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+            if (!info || info.width !== 64 || (info.height !== 64 && info.height !== 32)) return false;
+            const hash = crypto.createHash('sha256').update(data).digest('hex');
+            return DEFAULT_SKIN_RAW_HASHES.has(hash);
+        } catch (_) { return false; }
+    }
+    async function fetchSkinBuffer(url, timeoutMs = 7000) {
+        try {
+            const resp = await axios.get(url, {
+                responseType: 'arraybuffer',
+                timeout: timeoutMs,
+                maxContentLength: 2 * 1024 * 1024,
+                headers: { 'User-Agent': `4YPanel/${APP_VERSION}`, 'Accept': 'image/png,image/*;q=0.8' },
+                validateStatus: s => s >= 200 && s < 300
+            });
+            const buf = Buffer.from(resp.data || []);
+            return isValidSkinPng(buf) ? buf : null;
+        } catch (_) { return null; }
+    }
+    async function fetchValidNonDefaultSkin(url, timeoutMs = 7000) {
+        const buf = await fetchSkinBuffer(url, timeoutMs);
+        if (!buf) throw new Error('invalid skin');
+        if (await isDefaultSkinBuffer(buf)) throw new Error('default skin rejected');
+        return buf;
+    }
+    async function resolvePlayerSkinBuffer(playerName) {
+        const key = String(playerName || '').toLowerCase();
+        const cached = _playerSkinCache.get(key);
+        if (cached) {
+            const age = Date.now() - cached.at;
+            if (cached.buf && age < 30 * 60 * 1000) return cached.buf;
+            if (!cached.buf && age < 15000) return null;
+        }
+        // 磁盘缓存（成功皮肤保留 7 天），避免面板重启后再次等待外部皮肤源
+        const cacheFile = path.join(_skinCacheDir, `${key.replace(/[^a-z0-9_-]/g, '_')}.png`);
+        try {
+            if (fs.existsSync(cacheFile)) {
+                const st = fs.statSync(cacheFile);
+                if (Date.now() - st.mtimeMs < 7 * 24 * 3600 * 1000) {
+                    const buf = fs.readFileSync(cacheFile);
+                    if (isValidSkinPng(buf) && !(await isDefaultSkinBuffer(buf))) {
+                        _playerSkinCache.set(key, { buf, at: Date.now() });
+                        return buf;
+                    }
+                }
+            }
+        } catch (_) {}
+        if (_playerSkinInflight.has(key)) return _playerSkinInflight.get(key);
+        const encName = encodeURIComponent(playerName);
+        const task = (async () => {
+            // 1) 官方接口 + 官方接口代理节点层（并行竞速，均做默认皮肤过滤）
+            const profilePromise = lookupMojangProfile(playerName).catch(() => null);
+            const layer1 = [
+                (async () => {
+                    const profile = await profilePromise;
+                    if (!profile || profile.status !== 'found' || !profile.uuid) throw new Error('no mojang profile');
+                    try {
+                        const resp = await axios.get(`https://sessionserver.mojang.com/session/minecraft/profile/${encodeURIComponent(profile.uuid)}`, { timeout: 5000 });
+                        const props = resp.data && Array.isArray(resp.data.properties) ? resp.data.properties : [];
+                        const texProp = props.find(x => x && x.name === 'textures' && typeof x.value === 'string');
+                        if (texProp) {
+                            const tex = JSON.parse(Buffer.from(texProp.value, 'base64').toString('utf8'));
+                            const skinUrl = tex && tex.textures && tex.textures.SKIN && tex.textures.SKIN.url;
+                            if (typeof skinUrl === 'string' && /^https?:\/\//i.test(skinUrl)) {
+                                return await fetchValidNonDefaultSkin(skinUrl, 6000);
+                            }
+                        }
+                    } catch (_) {}
+                    throw new Error('no official skin');
+                })(),
+                fetchValidNonDefaultSkin(`https://crafthead.net/skin/${encName}`, 12000),
+                fetchValidNonDefaultSkin(`https://minotar.net/skin/${encName}`, 12000),
+                fetchValidNonDefaultSkin(`https://mc-heads.net/skin/${encName}`, 12000),
+                (async () => {
+                    const profile = await profilePromise;
+                    if (!profile || profile.status !== 'found' || !profile.uuid) throw new Error('no mojang profile');
+                    const uuid = encodeURIComponent(profile.uuid);
+                    return await Promise.any([
+                        fetchValidNonDefaultSkin(`https://crafatar.com/skins/${uuid}`, 12000),
+                        fetchValidNonDefaultSkin(`https://mc-heads.net/skin/${uuid}`, 12000),
+                        fetchValidNonDefaultSkin(`https://minotar.net/skin/${uuid}`, 12000)
+                    ]);
+                })()
+            ];
+            let skin = null;
+            try { skin = await Promise.any(layer1); } catch (_) { skin = null; }
+            if (skin) return skin;
+            // 2) LittleSkin / Blessing Skin 传统皮肤 API（仅当前两层都拿不到有效皮肤时使用）
+            try {
+                const ls = await fetchValidNonDefaultSkin(`https://littleskin.cn/skin/${encName}.png`, 5500);
+                if (ls) return ls;
+            } catch (_) {}
+            return null;
+        })().catch(() => null).finally(() => { _playerSkinInflight.delete(key); });
+        _playerSkinInflight.set(key, task);
+        const buf = await task;
+        _playerSkinCache.set(key, { buf: buf || null, at: Date.now() });
+        if (buf) {
+            try { fs.mkdirSync(_skinCacheDir, { recursive: true }); fs.writeFileSync(cacheFile, buf); } catch (_) {}
+        }
+        return buf;
+    }
+    app.get('/api/player-skin/:name', requireAuth, async (req, res) => {
+        try {
+            const name = sanitizePlayerName(req.params.name);
+            if (!name) return res.status(400).json({ error: '无效的玩家名' });
+            const buf = await resolvePlayerSkinBuffer(name);
+            if (!buf) return res.status(404).json({ error: 'Skin not found' });
+            res.set('Content-Type', 'image/png');
+            res.set('Cache-Control', 'public, max-age=3600');
+            res.send(buf);
+        } catch (e) {
+            res.status(502).json({ error: 'Failed to fetch player skin: ' + e.message });
+        }
+    });
+
+    async function cropAvatarFromSkinBuffer(skinBuf, size) {
+        const { data, info } = await sharp(skinBuf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        if (!info || info.width !== 64 || (info.height !== 64 && info.height !== 32)) throw new Error('invalid skin size');
+        const out = Buffer.alloc(8 * 8 * 4);
+        const hasHat = info.height >= 64;
+        for (let y = 0; y < 8; y++) {
+            for (let x = 0; x < 8; x++) {
+                const di = (y * 8 + x) * 4;
+                const bi = ((8 + y) * 64 + (8 + x)) * 4;
+                let r = data[bi], g = data[bi + 1], b = data[bi + 2], a = data[bi + 3] / 255;
+                if (hasHat) {
+                    const hi = ((8 + y) * 64 + (40 + x)) * 4;
+                    const sa = data[hi + 3] / 255;
+                    if (sa > 0) {
+                        const da = a;
+                        const oa = sa + da * (1 - sa);
+                        if (oa > 0) {
+                            r = Math.round((data[hi] * sa + r * da * (1 - sa)) / oa);
+                            g = Math.round((data[hi + 1] * sa + g * da * (1 - sa)) / oa);
+                            b = Math.round((data[hi + 2] * sa + b * da * (1 - sa)) / oa);
+                            a = oa;
+                        }
+                    }
+                }
+                out[di] = r; out[di + 1] = g; out[di + 2] = b; out[di + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+            }
+        }
+        const target = Math.max(16, Math.min(256, Number(size) || 64));
+        return await sharp(out, { raw: { width: 8, height: 8, channels: 4 } })
+            .resize(target, target, { kernel: 'nearest' })
+            .png()
+            .toBuffer();
+    }
 
     app.get('/api/avatar', async (req, res) => {
         try {
@@ -7303,13 +7929,25 @@ threaded_server_support=false
             const safeKey = player.toLowerCase();
             const cacheBase = path.join(_avatarCacheDir, `${safeKey}_${size}_${AVATAR_CACHE_VERSION}.img`);
 
-            const sendCached = () => {
+            const normalizeAvatarImage = async (data, mime) => {
+                let outMime = mime || detectImageMime(data) || 'image/png';
+                let outData = data;
+                if (outMime === 'image/webp') {
+                    try {
+                        outData = await sharp(data).png().toBuffer();
+                        outMime = 'image/png';
+                    } catch (_) {}
+                }
+                return { data: outData, mime: outMime };
+            };
+
+            const sendCached = async () => {
                 try {
-                    const data = fs.readFileSync(cacheBase);
-                    const mime = detectImageMime(data) || 'image/png';
-                    res.set('Content-Type', mime);
+                    const raw = fs.readFileSync(cacheBase);
+                    const normalized = await normalizeAvatarImage(raw, detectImageMime(raw) || 'image/png');
+                    res.set('Content-Type', normalized.mime);
                     res.set('Cache-Control', 'public, max-age=3600');
-                    res.send(data);
+                    res.send(normalized.data);
                     return true;
                 } catch (_) { return false; }
             };
@@ -7317,20 +7955,35 @@ threaded_server_support=false
             const forceRefresh = req.query.refresh === '1' || req.query.force === '1';
             if (!forceRefresh && fs.existsSync(cacheBase)) {
                 const stat = fs.statSync(cacheBase);
-                if (Date.now() - stat.mtimeMs < 24 * 3600 * 1000 && sendCached()) return;
+                if (Date.now() - stat.mtimeMs < 24 * 3600 * 1000 && await sendCached()) return;
             }
+
+            // 优先根据完整玩家皮肤裁剪真实脸部头像（避免第三方默认 Steve 头像冒充真实皮肤）
+            let skinSourceUsed = '';
+            try {
+                const skinBuf = await resolvePlayerSkinBuffer(player);
+                if (skinBuf) {
+                    const facePng = await cropAvatarFromSkinBuffer(skinBuf, size);
+                    try { await fs.promises.writeFile(cacheBase, facePng); } catch (_) {}
+                    res.set('Content-Type', 'image/png');
+                    res.set('X-Avatar-Source', 'skin-crop');
+                    res.set('Cache-Control', 'public, max-age=3600');
+                    return res.send(facePng);
+                }
+            } catch (_) {}
 
             const result = await resolveAvatarImage(player, size);
             if (result) {
-                try { await fs.promises.writeFile(cacheBase, result.data); } catch (_) {}
-                res.set('Content-Type', result.mime);
-                try { res.set('X-Avatar-Source', result.source || ''); } catch (_) {}
+                const normalized = await normalizeAvatarImage(result.data, result.mime);
+                try { await fs.promises.writeFile(cacheBase, normalized.data); } catch (_) {}
+                res.set('Content-Type', normalized.mime);
+                try { res.set('X-Avatar-Source', result.source || skinSourceUsed || ''); } catch (_) {}
                 res.set('Cache-Control', 'public, max-age=3600');
-                return res.send(result.data);
+                return res.send(normalized.data);
             }
 
             // 抓取失败时仅复用新版缓存，避免把历史缓存中的默认 Steve 误当真实头像
-            if (!forceRefresh && fs.existsSync(cacheBase) && sendCached()) return;
+            if (!forceRefresh && fs.existsSync(cacheBase) && await sendCached()) return;
             res.set('Cache-Control', 'no-store');
             res.status(404).send('Avatar not found');
         } catch (e) {

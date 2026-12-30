@@ -6,9 +6,9 @@
  * 最终仍经 mc-compat.adaptCommand 做语法迁移。
  */
 
-const { adaptCommand, isModernMcVersion } = require('../../mc-compat.js');
+const { adaptCommand, isModernMcVersion, toSnbt } = require('../../mc-compat.js');
 const { parseVersion, compareVersions } = require('../capabilities');
-const { serializeContent } = require('./text');
+const { serializeContent, normalizeContent, usesSnbtComponents } = require('./text');
 
 const SELECTOR_RE = /^@[aprsen](?:\[[^\]\r\n]*\])?$/i;
 const PLAYER_TOKEN_RE = /^[A-Za-z0-9_.*-]{1,32}$/;
@@ -94,6 +94,16 @@ function effectCommand(player, effectId, options = {}, mcVersion) {
         return `effect ${p} ${effect} ${seconds} ${amplifier}`;
     }
     return `effect give ${p} ${effect} ${seconds} ${amplifier} ${hide ? 'true' : 'false'}`;
+}
+
+function damagePlayerCommand(target, amount, options = {}) {
+    const t = targetToString(target);
+    const n = Number(amount);
+    if (!Number.isFinite(n) || n <= 0) throw new Error('伤害数值必须是正数');
+    let type = String((options && options.type) || 'minecraft:magic').trim().toLowerCase();
+    if (!/^[a-z0-9_.:-]+$/i.test(type)) throw new Error(`无效的伤害类型: ${type}`);
+    if (!type.includes(':')) type = `minecraft:${type}`;
+    return `damage ${t} ${Math.round(n * 100) / 100} ${type}`;
 }
 
 function gameModeCommand(player, mode) {
@@ -273,6 +283,177 @@ function teamLeaveCommand(player) {
     return `team leave ${targetToString(player)}`;
 }
 
+const ENTITY_SELECTOR_RE = /^@e\[[^\]\r\n]*\]$/;
+const ENTITY_TAG_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const BOSSBAR_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const BOSSBAR_COLORS = ['pink', 'blue', 'red', 'green', 'yellow', 'purple', 'white'];
+const BOSSBAR_STYLES = ['progress', 'notched_6', 'notched_10', 'notched_12', 'notched_20'];
+
+function sanitizeEntitySelector(selector) {
+    const s = sanitizeArg(selector, 'selector');
+    if (!ENTITY_SELECTOR_RE.test(s)) throw new Error(`无效的实体选择器: ${s}`);
+    return s;
+}
+
+function normalizeDimensionName(dim) {
+    const raw = String(dim == null ? '' : dim).trim().toLowerCase();
+    if (!raw) return 'minecraft:overworld';
+    if (raw === 'overworld') return 'minecraft:overworld';
+    if (raw === 'the_nether' || raw === 'nether') return 'minecraft:the_nether';
+    if (raw === 'the_end' || raw === 'end') return 'minecraft:the_end';
+    const t = sanitizeToken(raw.replace(/^minecraft:/, ''), 'dimension');
+    return `minecraft:${t}`;
+}
+
+function withDimensionCommand(dimension, command) {
+    if (!dimension) return command;
+    return `execute in ${normalizeDimensionName(dimension)} run ${command}`;
+}
+
+function summonEntityCommand(type, pos, options = {}, mcVersion) {
+    const entityType = sanitizeToken(type, 'entityType');
+    if (!/^[a-zA-Z0-9_.:-]+$/.test(entityType)) throw new Error('无效的实体类型');
+    const x = Number(pos && pos.x), y = Number(pos && pos.y), z = Number(pos && pos.z);
+    if (![x, y, z].every(Number.isFinite)) throw new Error('实体生成坐标必须是数字');
+    const tags = [];
+    const rawTags = Array.isArray(options.tags) ? options.tags : (options.tag ? [options.tag] : []);
+    for (const raw of rawTags) {
+        const t = sanitizeArg(raw, 'tag');
+        if (!ENTITY_TAG_RE.test(t)) throw new Error(`无效的实体 tag: ${t}`);
+        if (!tags.includes(t)) tags.push(t);
+    }
+    if (!tags.length) throw new Error('spawn 至少需要一个 tag 以定位实体');
+    const nbt = [`Tags:[${tags.map(t => toSnbt(t)).join(',')}]`];
+    if (options.name !== undefined && options.name !== null && options.name !== '') {
+        const nameNbt = usesSnbtComponents(mcVersion)
+            ? serializeContent(options.name, mcVersion)
+            : toSnbt(JSON.stringify(normalizeContent(options.name)));
+        nbt.push(`CustomName:${nameNbt}`);
+        nbt.push('CustomNameVisible:1b');
+    }
+    if (options.persistent !== false) nbt.push('PersistenceRequired:1b');
+    if (options.noZombification === true) nbt.push('IsImmuneToZombification:1b');
+    if (options.noAI === true) nbt.push('NoAI:1b');
+    if (options.noGravity === true) nbt.push('NoGravity:1b');
+    if (options.glowing === true) nbt.push('Glowing:1b');
+    if (options.invulnerable === true) nbt.push('Invulnerable:1b');
+    return `summon ${entityType} ${x} ${y} ${z} {${nbt.join(',')}}`;
+}
+
+const ENTITY_EQUIP_SLOTS = ['weapon.mainhand', 'weapon.offhand', 'armor.head', 'armor.chest', 'armor.legs', 'armor.feet'];
+
+function itemReplaceEntityCommand(selector, slot, itemId) {
+    const sel = sanitizeEntitySelector(selector);
+    const s = String(slot || '').trim().toLowerCase();
+    if (!ENTITY_EQUIP_SLOTS.includes(s)) throw new Error(`无效的装备槽位: ${slot}`);
+    const item = normalizeItemId(itemId);
+    return `item replace entity ${sel} ${s} with ${item}`;
+}
+
+function rideMountCommand(rider, vehicle) {
+    const r = targetToString(rider);
+    const v = targetToString(vehicle);
+    if (!r.startsWith('@') || !v.startsWith('@')) throw new Error('ride mount 需要实体选择器');
+    return `ride ${r} mount ${v}`;
+}
+
+function forceloadQueryCommand(x, z) {
+    const bx = Number(x), bz = Number(z);
+    if (!Number.isFinite(bx) || !Number.isFinite(bz)) throw new Error('forceload query 坐标必须是数字');
+    return `forceload query ${Math.floor(bx)} ${Math.floor(bz)}`;
+}
+
+function spreadPlayersCommand(center, minDistance, maxDistance, maxHeight, target) {
+    const cx = Number(center && center.x), cz = Number(center && center.z);
+    if (!Number.isFinite(cx) || !Number.isFinite(cz)) throw new Error('spreadplayers 中心坐标必须是数字');
+    const minD = Number(minDistance), maxD = Number(maxDistance), maxH = Number(maxHeight);
+    if (![minD, maxD, maxH].every(Number.isFinite)) throw new Error('spreadplayers 距离/高度必须是数字');
+    if (minD < 0) throw new Error('spreadplayers 最小距离不能为负');
+    if (maxD <= minD) throw new Error('spreadplayers 最大距离必须大于最小距离');
+    if (maxH < -64 || maxH > 320) throw new Error('spreadplayers 高度超出范围');
+    const t = targetToString(target);
+    const r = (n) => Math.round(n * 1000) / 1000;
+    return `spreadplayers ${r(cx)} ${r(cz)} ${r(minD)} ${r(maxD)} under ${r(maxH)} false ${t}`;
+}
+
+function entityAttributeCommand(selector, attribute, value, mcVersion) {
+    const sel = sanitizeEntitySelector(selector);
+    const attr = sanitizeToken(attribute, 'attribute').replace(/^minecraft:/i, '').replace(/^(?:generic|player)\./i, '');
+    if (!/^[a-z0-9_]+$/i.test(attr)) throw new Error(`无效的属性名: ${attribute}`);
+    const n = Number(value);
+    if (!Number.isFinite(n)) throw new Error('属性值必须是数字');
+    const parsed = parseVersion(mcVersion);
+    const modern = isModernMcVersion(mcVersion) || (parsed && compareVersions(parsed, '1.21.2') >= 0);
+    const attrId = modern ? `minecraft:${attr}` : `generic.${attr}`;
+    return `attribute ${sel} ${attrId} base set ${n}`;
+}
+
+function entityDataMergeCommand(selector, snbt) {
+    const sel = sanitizeEntitySelector(selector);
+    const data = sanitizeArg(snbt, 'snbt');
+    if (!data.startsWith('{') || !data.endsWith('}')) throw new Error('实体数据必须是 SNBT 对象');
+    return `data merge entity ${sel} ${data}`;
+}
+
+function entityDataGetCommand(selector, path = 'Health') {
+    const sel = sanitizeEntitySelector(selector);
+    const p = sanitizeToken(path, 'path');
+    return `data get entity ${sel} ${p}`;
+}
+
+function entityExistsCommand(selector) {
+    const sel = sanitizeEntitySelector(selector);
+    return `execute if entity ${sel}`;
+}
+
+function entityKillCommand(selector) {
+    const sel = sanitizeEntitySelector(selector);
+    return `kill ${sel}`;
+}
+
+function normalizeBossbarId(id) {
+    const raw = sanitizeArg(id, 'bossbarId');
+    if (!BOSSBAR_ID_RE.test(raw)) throw new Error(`无效的 BossBar ID: ${raw}`);
+    return raw;
+}
+
+function bossbarAddCommand(id, title, mcVersion) {
+    const bid = normalizeBossbarId(id);
+    return `bossbar add ${bid} ${serializeContent(title, mcVersion)}`;
+}
+
+function bossbarSetCommand(id, field, value) {
+    const bid = normalizeBossbarId(id);
+    const f = String(field || '').trim().toLowerCase();
+    if (f === 'color') {
+        const color = String(value || '').trim().toLowerCase();
+        if (!BOSSBAR_COLORS.includes(color)) throw new Error(`无效的 BossBar 颜色: ${value}`);
+        return `bossbar set ${bid} color ${color}`;
+    }
+    if (f === 'style') {
+        const style = String(value || '').trim().toLowerCase();
+        if (!BOSSBAR_STYLES.includes(style)) throw new Error(`无效的 BossBar 样式: ${value}`);
+        return `bossbar set ${bid} style ${style}`;
+    }
+    if (f === 'max' || f === 'value') {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n < 0) throw new Error('BossBar 数值必须是非负数字');
+        return `bossbar set ${bid} ${f} ${Math.floor(n)}`;
+    }
+    if (f === 'players') {
+        const target = targetToString(value);
+        return `bossbar set ${bid} players ${target}`;
+    }
+    if (f === 'visible') {
+        return `bossbar set ${bid} visible ${value === false ? 'false' : 'true'}`;
+    }
+    throw new Error(`无效的 BossBar 设置字段: ${field}`);
+}
+
+function bossbarRemoveCommand(id) {
+    return `bossbar remove ${normalizeBossbarId(id)}`;
+}
+
 function clearItemsCommand(mcVersion) {
     const parsed = parseVersion(mcVersion);
     const legacy = parsed && parsed.major === 1 && parsed.minor !== undefined && compareVersions(parsed, '1.13') < 0;
@@ -301,6 +482,7 @@ module.exports = {
     teleportCommand,
     kickCommand,
     effectCommand,
+    damagePlayerCommand,
     gameModeCommand,
     timeSetCommand,
     timeAddCommand,
@@ -329,6 +511,21 @@ module.exports = {
     teamJoinCommand,
     teamLeaveCommand,
     clearItemsCommand,
+    summonEntityCommand,
+    itemReplaceEntityCommand,
+    spreadPlayersCommand,
+    rideMountCommand,
+    forceloadQueryCommand,
+    entityAttributeCommand,
+    entityDataMergeCommand,
+    entityDataGetCommand,
+    entityExistsCommand,
+    entityKillCommand,
+    bossbarAddCommand,
+    bossbarSetCommand,
+    bossbarRemoveCommand,
+    normalizeDimensionName,
+    withDimensionCommand,
     saveCommand,
     stopCommand,
     translate,

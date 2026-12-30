@@ -981,8 +981,9 @@ if (!appConfig.remoteDebugToken) {
 const fileConfig = fs.existsSync(CONFIG_FILE) ? fs.readJsonSync(CONFIG_FILE) : null;
 if (!fileConfig || !appConfig.cliSecret || !fileConfig.host || !fileConfig.remoteDebugToken || fileConfig.remoteDebugEnabled === undefined) {
     fs.ensureDirSync(DATA_DIR);
-    fs.writeJsonSync(CONFIG_FILE, appConfig, { spaces: 2 });
+    fs.writeJsonSync(CONFIG_FILE, appConfig, { spaces: 2, mode: 0o600 });
 }
+try { if (fs.existsSync(CONFIG_FILE)) fs.chmodSync(CONFIG_FILE, 0o600); } catch (_) {}
 
 function isPathInside(target, base) {
     if (!target || !base) return false;
@@ -2337,9 +2338,71 @@ if (!isSingleProcess && cluster.isPrimary) {
         if (!instancesState) return null;
         return typeof instancesState.get === 'function' ? instancesState.get(iid) : instancesState[iid];
     };
+    const REMOTE_DEBUG_AUDIT_FILE = path.join(DATA_DIR, 'remote-debug-audit.log');
+    const _remoteDebugRate = new Map();
+    const remoteDebugClientIp = (req) => {
+        const raw = (req && req.socket && req.socket.remoteAddress) || (req && req.ip) || 'unknown';
+        return String(raw).replace(/^::ffff:/, '');
+    };
+    const _remoteDebugRateHit = (ip, bucket, limit, windowMs) => {
+        const now = Date.now();
+        let rec = _remoteDebugRate.get(ip);
+        if (!rec) { rec = {}; _remoteDebugRate.set(ip, rec); }
+        let b = rec[bucket];
+        if (!b || now - b.start >= windowMs) { b = { start: now, count: 0 }; rec[bucket] = b; }
+        b.count += 1;
+        if (_remoteDebugRate.size > 2000) {
+            for (const [k, v] of _remoteDebugRate) {
+                const newest = Math.max(...Object.values(v).map(x => (x && x.start) || 0));
+                if (now - newest > 10 * 60 * 1000) _remoteDebugRate.delete(k);
+            }
+        }
+        if (b.count > limit) return { ok: false, retryAfter: Math.max(1, Math.ceil((b.start + windowMs - now) / 1000)) };
+        return { ok: true, retryAfter: 0 };
+    };
+    const remoteDebugAudit = (entry) => {
+        try {
+            fs.ensureDirSync(DATA_DIR);
+            try {
+                if (fs.existsSync(REMOTE_DEBUG_AUDIT_FILE) && fs.statSync(REMOTE_DEBUG_AUDIT_FILE).size > 5 * 1024 * 1024) {
+                    try { fs.renameSync(REMOTE_DEBUG_AUDIT_FILE, REMOTE_DEBUG_AUDIT_FILE + '.1'); } catch (_) {}
+                }
+            } catch (_) {}
+            const line = JSON.stringify(Object.assign({ at: new Date().toISOString() }, entry || {})) + '\n';
+            fs.appendFileSync(REMOTE_DEBUG_AUDIT_FILE, line, { encoding: 'utf8', mode: 0o600 });
+            try { fs.chmodSync(REMOTE_DEBUG_AUDIT_FILE, 0o600); } catch (_) {}
+        } catch (_) {}
+    };
+    const maskDebugAddresses = (text) => String(text || '')
+        .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '*.*.*.*')
+        .replace(/\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b/g, '*:*:*');
+    const sanitizeDebugStateForRemote = (state) => {
+        if (!state || typeof state !== 'object') return state;
+        const out = { ...state };
+        if (Array.isArray(out.logs)) out.logs = out.logs.map(maskDebugAddresses);
+        if (out.debug && typeof out.debug === 'object') {
+            const dbg = { ...out.debug };
+            if (Array.isArray(dbg.console)) dbg.console = dbg.console.map(item => {
+                if (typeof item === 'string') return maskDebugAddresses(item);
+                if (item && typeof item === 'object') return { ...item, message: maskDebugAddresses(item.message) };
+                return item;
+            });
+            out.debug = dbg;
+        }
+        return out;
+    };
     const requireRemoteDebugToken = (req, res, next) => {
         if (!appConfig.remoteDebugEnabled) {
             return res.status(403).json({ error: '远程调试未启用，请先在面板设置 → 远程调试中开启' });
+        }
+        res.set('Cache-Control', 'no-store');
+        const ip = remoteDebugClientIp(req);
+        const isWrite = req.method === 'POST';
+        const rate = _remoteDebugRateHit(ip, isWrite ? 'write' : 'read', isWrite ? 60 : 300, 60000);
+        if (!rate.ok) {
+            remoteDebugAudit({ action: 'rate_limited', ip, method: req.method, path: req.originalUrl });
+            res.set('Retry-After', String(rate.retryAfter));
+            return res.status(429).json({ error: '远程调试请求过于频繁，请稍后再试', retryAfter: rate.retryAfter });
         }
         const token = String(req.headers['x-remote-debug-token'] || '');
         const expected = String(appConfig.remoteDebugToken || '');
@@ -2349,12 +2412,23 @@ if (!isSingleProcess && cluster.isPrimary) {
                 ok = crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected));
             }
         } catch (_) { ok = false; }
-        if (!ok) return res.status(401).json({ error: '远程调试令牌无效' });
+        if (!ok) {
+            const fail = _remoteDebugRateHit(ip, 'fail', 20, 300000);
+            remoteDebugAudit({ action: 'auth_failed', ip, method: req.method, path: req.originalUrl, blocked: !fail.ok });
+            if (!fail.ok) {
+                res.set('Retry-After', String(fail.retryAfter));
+                return res.status(429).json({ error: '远程调试令牌验证失败次数过多，请稍后再试', retryAfter: fail.retryAfter });
+            }
+            return res.status(401).json({ error: '远程调试令牌无效' });
+        }
+        req._remoteDebugIp = ip;
         next();
     };
     const remoteInstanceExists = (instanceId) => (instanceConfig.instances || []).some(i => i && i.id === instanceId);
 
-    app.get('/api/panel/remote-debug', requirePermission('panel.settings'), (req, res) => {
+    // 远程调试配置/令牌仅限主管理员（避免持有 panel.settings 的子账号借令牌绕过实例权限）
+    app.get('/api/panel/remote-debug', requireAdmin, (req, res) => {
+        res.set('Cache-Control', 'no-store');
         res.json({
             enabled: !!appConfig.remoteDebugEnabled,
             token: appConfig.remoteDebugToken || '',
@@ -2362,14 +2436,22 @@ if (!isSingleProcess && cluster.isPrimary) {
         });
     });
 
-    app.post('/api/panel/remote-debug', requirePermission('panel.settings'), async (req, res) => {
+    app.post('/api/panel/remote-debug', requireAdmin, async (req, res) => {
+        res.set('Cache-Control', 'no-store');
         try {
             const body = req.body || {};
+            let regenerated = false;
             if (body.enabled !== undefined) appConfig.remoteDebugEnabled = !!body.enabled;
             if (body.regenerateToken === true || !appConfig.remoteDebugToken) {
                 appConfig.remoteDebugToken = crypto.randomBytes(28).toString('hex');
+                regenerated = true;
             }
-            await fs.writeJson(CONFIG_FILE, appConfig, { spaces: 2 });
+            await fs.writeJson(CONFIG_FILE, appConfig, { spaces: 2, mode: 0o600 });
+            try { fs.chmodSync(CONFIG_FILE, 0o600); } catch (_) {}
+            remoteDebugAudit({
+                action: 'config', ip: remoteDebugClientIp(req),
+                enabled: !!appConfig.remoteDebugEnabled, regenerated
+            });
             res.json({ success: true, enabled: !!appConfig.remoteDebugEnabled, token: appConfig.remoteDebugToken || '', baseUrl: '/api/remote-debug' });
         } catch (err) {
             res.status(500).json({ error: '保存远程调试设置失败: ' + err.message });
@@ -2411,7 +2493,7 @@ if (!isSingleProcess && cluster.isPrimary) {
         const iid = req.params.instanceId;
         if (!remoteInstanceExists(iid)) return res.status(404).json({ error: '实例不存在' });
         try {
-            res.json(scrollEngine.getDebugState(iid));
+            res.json(sanitizeDebugStateForRemote(scrollEngine.getDebugState(iid)));
         } catch (err) {
             res.status(500).json({ error: err.message });
         }
@@ -2424,8 +2506,16 @@ if (!isSingleProcess && cluster.isPrimary) {
             const body = req.body || {};
             const eventName = String(body.event || body.eventName || '').trim();
             if (!eventName) return res.status(400).json({ error: '缺少事件名 event' });
-            const result = scrollEngine.emitDebugEvent(iid, eventName, body.payload || {});
-            res.json({ ...result, state: scrollEngine.getDebugState(iid) });
+            const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};
+            if (JSON.stringify(payload).length > 16384) return res.status(413).json({ error: 'payload 过大（最多 16KB）' });
+            const result = scrollEngine.emitDebugEvent(iid, eventName, payload);
+            remoteDebugAudit({
+                action: 'emit', ip: req._remoteDebugIp || remoteDebugClientIp(req), instanceId: iid,
+                event: eventName,
+                player: result && result.payload && result.payload.player ? result.payload.player.name : undefined,
+                message: String(payload.message !== undefined ? payload.message : '').slice(0, 160)
+            });
+            res.json({ ...result, state: sanitizeDebugStateForRemote(scrollEngine.getDebugState(iid)) });
         } catch (err) {
             res.status(400).json({ success: false, error: err.message });
         }
@@ -2436,8 +2526,14 @@ if (!isSingleProcess && cluster.isPrimary) {
         if (!remoteInstanceExists(iid)) return res.status(404).json({ error: '实例不存在' });
         try {
             const body = req.body || {};
-            const result = scrollEngine.debugSimulateChat(iid, body.player, body.message);
-            res.json({ ...result, state: scrollEngine.getDebugState(iid) });
+            const message = String(body.message == null ? '' : body.message);
+            if (message.length > 512) return res.status(400).json({ error: '模拟聊天消息过长（最多 512 字符）' });
+            const result = scrollEngine.debugSimulateChat(iid, body.player, message);
+            remoteDebugAudit({
+                action: 'chat', ip: req._remoteDebugIp || remoteDebugClientIp(req), instanceId: iid,
+                player: String(body.player || '').slice(0, 32), message: message.slice(0, 160)
+            });
+            res.json({ ...result, state: sanitizeDebugStateForRemote(scrollEngine.getDebugState(iid)) });
         } catch (err) {
             res.status(400).json({ success: false, error: err.message });
         }
@@ -2448,7 +2544,8 @@ if (!isSingleProcess && cluster.isPrimary) {
         if (!remoteInstanceExists(iid)) return res.status(404).json({ error: '实例不存在' });
         try {
             const result = scrollEngine.clearDebugState(iid);
-            res.json({ ...result, state: scrollEngine.getDebugState(iid) });
+            remoteDebugAudit({ action: 'clear', ip: req._remoteDebugIp || remoteDebugClientIp(req), instanceId: iid });
+            res.json({ ...result, state: sanitizeDebugStateForRemote(scrollEngine.getDebugState(iid)) });
         } catch (err) {
             res.status(500).json({ error: err.message });
         }

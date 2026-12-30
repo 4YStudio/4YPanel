@@ -2822,7 +2822,17 @@ class ScrollEngine {
      * 统一聊天指令路由：匹配卷轴注册的命令，处理权限/冷却并调用 handler。
      * 返回 true 表示已由统一路由处理，false 表示交给旧版 onChat 监听器。
      */
-    dispatchChatCommand(instanceId, player, message, rawLine) {
+    isPlayerOnlineName(instanceId, player) {
+        try {
+            const state = this.instancesState && (typeof this.instancesState.get === 'function' ? this.instancesState.get(instanceId) : this.instancesState[instanceId]);
+            if (!state || !state.onlinePlayers) return false;
+            const lower = String(player || '').toLowerCase();
+            for (const n of state.onlinePlayers) if (String(n || '').toLowerCase() === lower) return true;
+        } catch (_) {}
+        return false;
+    }
+
+    dispatchChatCommand(instanceId, player, message, rawLine, options = {}) {
         const holder = this.instanceHolders.get(instanceId);
         if (!holder || !message) return false;
         const text = String(message).trim();
@@ -2857,9 +2867,16 @@ class ScrollEngine {
                 if (p && typeof p.catch === 'function') p.catch(() => {});
             } catch (_) {}
         };
-        if (matched.adminOnly && !this.isPlayerOp(instanceId, player)) {
-            reply('§c[权限] 该命令仅管理员/OP 可用。');
-            return true;
+        if (matched.adminOnly) {
+            if (!this.isPlayerOp(instanceId, player)) {
+                reply('§c[权限] 该命令仅管理员/OP 可用。');
+                return true;
+            }
+            // 调试模拟聊天不能以离线 OP 名字绕过在线身份校验（防止令牌泄露后被用于离线管理员命令）
+            if (options && options.simulated === true && !this.isPlayerOnlineName(instanceId, player)) {
+                reply('§c[权限] 调试模拟聊天不能以离线管理员身份执行管理员/OP 命令。');
+                return true;
+            }
         }
         const now = Date.now();
         const cooldownMs = (Number(matched.cooldown) > 0 ? Number(matched.cooldown) : 0) * 1000;
@@ -3332,32 +3349,33 @@ class ScrollEngine {
         const playerName = typeof playerRaw === 'string' ? playerRaw.trim() : (playerRaw && playerRaw.name ? String(playerRaw.name) : '');
         const safePlayerName = playerName && /^[A-Za-z0-9_]{1,16}$/.test(playerName) ? playerName : 'DebugPlayer';
         if (name.startsWith('player.')) payload.player = runtime.playerObject(safePlayerName);
+        const clipText = (value, max = 256) => String(value == null ? '' : value).slice(0, max);
         if (name === 'player.chat') {
-            payload.message = String(ip.message ?? '');
+            payload.message = clipText(ip.message ?? '', 512);
             payload.raw = `<${payload.player.name}> ${payload.message}`;
         } else if (name === 'player.death') {
-            payload.message = String(ip.message ?? '');
+            payload.message = clipText(ip.message ?? '', 512);
             payload.reasonCode = ip.reasonCode || normalizeDeathReason(payload.message);
             payload.raw = payload.message;
         } else if (name === 'player.advancement') {
-            payload.advancement = String(ip.advancement || ip.message || 'Debug Advancement');
+            payload.advancement = clipText(ip.advancement || ip.message || 'Debug Advancement', 256);
         } else if (name === 'world.explosion') {
-            payload.source = String(ip.source || 'debug');
-            payload.message = String(ip.message || 'Debug explosion');
+            payload.source = clipText(ip.source || 'debug', 64);
+            payload.message = clipText(ip.message || 'Debug explosion', 512);
         } else if (name === 'world.time') {
             payload.time = Number(ip.time ?? 0);
             if (ip.day !== undefined) payload.day = Number(ip.day);
         } else if (name === 'world.weather') {
-            payload.weather = String(ip.weather || 'clear');
+            payload.weather = clipText(ip.weather || 'clear', 32);
         } else if (name === 'world.gamerules.updated') {
             payload.gamerule = ip.gamerule || { key: 'debug_rule', value: true };
         } else if (name === 'world.upgrade') {
-            payload.phase = String(ip.phase || 'started');
+            payload.phase = clipText(ip.phase || 'started', 64);
             if (ip.progress !== undefined) payload.progress = Number(ip.progress);
-            if (ip.reason !== undefined) payload.reason = String(ip.reason);
+            if (ip.reason !== undefined) payload.reason = clipText(ip.reason, 256);
         } else if (name === 'server.management') {
-            payload.group = String(ip.group || 'operators');
-            payload.action = String(ip.action || 'added');
+            payload.group = clipText(ip.group || 'operators', 64);
+            payload.action = clipText(ip.action || 'added', 64);
             payload.entry = ip.entry || { name: safePlayerName };
         } else if (name === 'server.status') {
             payload.status = ip.status || { started: true, players: [], version: { name: runtime.getMcVersion() } };
@@ -3375,12 +3393,13 @@ class ScrollEngine {
         if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) throw new Error('无效的玩家名（1-16 位字母/数字/下划线）');
         const msg = String(message ?? '').trim();
         if (!msg) throw new Error('消息不能为空');
+        if (msg.length > 512) throw new Error('消息过长（最多 512 字符）');
         const runtime = this.getBridgeRuntime(iid);
         const rawLine = `<${name}> ${msg}`;
         if (/^!(?:help|帮助)$/i.test(msg)) {
             try { this.sendScrollHelp(iid, name); } catch (_) {}
         } else {
-            try { this.dispatchChatCommand(iid, name, msg, rawLine); } catch (err) {
+            try { this.dispatchChatCommand(iid, name, msg, rawLine, { simulated: true }); } catch (err) {
                 console.error(`[ScrollEngine:${iid}] 调试聊天指令分发失败:`, err);
             }
         }

@@ -390,6 +390,24 @@ module.exports = async function(scroll) {
         await assert.rejects(() => ctx.world.gamerules(), err => err.code === 'CAPABILITY_UNAVAILABLE');
     });
 
+    await test('reconnect reuses runtime so loaded scroll context regains capabilities', async () => {
+        const runtimeBefore = engine.getBridgeRuntime('test');
+        await engine.connectInstanceBridge('test', { smpRetries: 3, rconRetries: 3 });
+        const ok = await waitFor(() => {
+            const st = engine.getBridgeStatus('test');
+            return st.smp.connected && st.rcon.connected;
+        }, 4000);
+        assert.ok(ok, 'bridge did not reconnect: ' + JSON.stringify(engine.getBridgeStatus('test')));
+        assert.strictEqual(engine.getBridgeRuntime('test'), runtimeBefore, 'connect must not replace runtime bound to loaded scrolls');
+        assert.strictEqual(ctx.capabilities.has('world.gamerules.get'), true);
+        assert.strictEqual(ctx.capabilities.has('scoreboard.read'), true);
+        assert.strictEqual(ctx.capabilities.has('world.entities.query'), true);
+        const rules = await ctx.world.gamerules();
+        assert.strictEqual(rules.mob_griefing, 'false');
+    });
+
+    engine.closeInstanceBridge('test');
+    engine.unloadInstance('test');
     await msmp.close();
     await rconMock.close();
     fs.rmSync(tmpRoot, { recursive: true, force: true });

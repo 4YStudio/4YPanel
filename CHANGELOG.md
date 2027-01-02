@@ -46,6 +46,8 @@
   - **安全与稳定性**：默认禁止高破坏/高危险实体类型（wither/ender_dragon/warden/ravager/creeper/ghast/enderman 等，需显式开启 `worldBossAllowDangerousTypes`）；Boss 原版掉落清除（`clearDrops`）防止刷下界合金装备；`starting` 互斥锁防止并发双开；`stop` 在生成中拒绝；卷轴禁用/卸载与服务器停止时清理 Boss/BossBar；只释放本模块新开的 `forceload` 区块（`isForceLoaded` 保护既有预加载区块）；全部离线立即结束，战斗维度连续 60 秒无玩家自动结束；保留 600 秒默认限时并增加 60/10 秒倒计时预警；每日定时新增 `worldBossScheduleWindowMinutes`（默认 10 分钟宽限窗口）防卡顿/重启错过；
   - **付费自定义称号**：`!title custom <文字>` 弹出 16 色颜色选择界面（点击颜色才扣费，关闭不扣费）或 `!title custom <文字> <颜色ID>` 直接设置；默认 **32 个绿宝石**（`customTitleCost`）每次设置/修改计费；文字上限 **20 个字符宽度**（中文/全角/emoji 算 2，其它算 1，`customTitleMaxWidth`）；过滤 `§` 等控制字符与括号；禁止使用现有 24 个成就称号名称/ID（大小写不敏感）及保留字；称号列表新增「自定义称号…」「换自定义颜色」「佩戴自定义称号」；扣除复用集市并发锁与失败保护；自定义称号按玩家区分队伍名并持久化，离线重进自动恢复；新增 `customTitleEnabled / customTitleCost / customTitleMaxWidth` 配置；
   - 修复成长中心多处细节并补充 `worldBoss*` 共 28 项配置及 `service / players.count_item / players.remove_item / world.*` 等可选能力声明。
+  - **给予物品界面方块 3D 化 + 去除 3D 面片交界黑线**：在线玩家「给予物品」弹窗的物品网格与当前选中物品预览中也对完整立方体方块启用 CSS 3D 渲染（悬浮旋转/放大），非方块保持 2D 图标；移除 `.inv-block-face` 的 inset 暗色 `box-shadow` 并清零 border/outline，消除背包与给予界面 3D 方块各面之间的黑线；
+  - **修复服务器重启后兼容层 runtime 被替换导致卷轴能力丢失**：`closeInstanceBridge` 不再丢弃已加载卷轴绑定的 runtime 对象，下次服务器启动时在同一 runtime 上重新挂载 RCON / MSMP 并刷新能力缓存；同时增加桥接连接重试代次（`bridgeEpoch`）校验，避免重启时旧重试协程串到新连接。修复重启后 `scoreboard.read` 等依赖 RCON 回包的能力丢失，导致玩家成长中心 Dialog 菜单按钮点击无反应、世界 Boss 每日定时提示缺少 `world.entities.query / world.terrain.findSurface / scoreboard.read` 的问题；补充回归测试（共 169 项测试通过）。
 
 - **玩家互助传送卷轴（player-teleport 2.1.1）原生 Dialog 图形界面**
   - `!tp` 无参数打开玩家选择界面（在线玩家按钮、分页每页 7 人、刷新、收到的请求入口），点击玩家直接发送请求；

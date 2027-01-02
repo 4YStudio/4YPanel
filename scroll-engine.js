@@ -525,7 +525,12 @@ class ScrollEngine {
     async connectInstanceBridge(instanceId, options = {}) {
         const iid = instanceId || this.getActiveInstanceId() || 'default';
         const holder = this.getOrCreateHolder(iid);
+        // 复用同一个 runtime 对象：已加载卷轴的上下文在创建时就绑定了它，
+        // 若在此处替换成新对象，卷轴会继续访问已关闭的旧 runtime（例如服务器重启后
+        // scoreboard.read 等读取能力全部消失，Dialog 按钮点击无反应、世界 Boss 缺能力）。
         const runtime = this.getBridgeRuntime(iid);
+        try { runtime.close(); } catch (_) {}
+        const epoch = (holder.bridgeEpoch = (Number(holder.bridgeEpoch) || 0) + 1);
         const instDir = this.resolveInstanceDir(iid);
         const bridgeConfig = require('./bridge/config.js');
         holder.bridgeErrors = holder.bridgeErrors || {};
@@ -556,7 +561,7 @@ class ScrollEngine {
                 const { createRconClient } = require('./bridge/adapters/rcon.js');
                 const client = createRconClient({ host: '127.0.0.1', port: state.rcon.port, password: state.rcon.password });
                 runtime.attachRconClient(client);
-                this._startRconConnectRetry(iid, runtime, client, options.rconRetries !== undefined ? Number(options.rconRetries) : 12);
+                this._startRconConnectRetry(iid, runtime, client, options.rconRetries !== undefined ? Number(options.rconRetries) : 12, epoch);
             } catch (err) {
                 holder.bridgeErrors.rcon = err.message;
             }
@@ -569,21 +574,27 @@ class ScrollEngine {
             smpSupported = supportsMsmpVersion(runtime.getMcVersion());
         } catch (_) { smpSupported = true; }
         if (state.management && state.management.port && smpSupported) {
-            this._startSmpConnect(iid, runtime, state.management.port, options.smpRetries !== undefined ? Number(options.smpRetries) : 20, holder);
+            this._startSmpConnect(iid, runtime, state.management.port, options.smpRetries !== undefined ? Number(options.smpRetries) : 20, holder, epoch);
         }
         return this.getBridgeStatus(iid);
     }
 
-    _startRconConnectRetry(instanceId, runtime, client, attempts) {
-        const tryOnce = async (left) => {
+    _startRconConnectRetry(instanceId, runtime, client, attempts, epoch) {
+        const isCurrent = () => {
             const holder = this.getOrCreateHolder(instanceId);
-            if (holder.bridgeRuntime !== runtime) {
+            return holder.bridgeRuntime === runtime
+                && runtime.rconClient === client
+                && (epoch === undefined || Number(holder.bridgeEpoch) === Number(epoch));
+        };
+        const tryOnce = async (left) => {
+            if (!isCurrent()) {
                 try { client.close(); } catch (_) {}
                 return;
             }
+            const holder = this.getOrCreateHolder(instanceId);
             try {
                 await client.connect();
-                if (this.getOrCreateHolder(instanceId).bridgeRuntime !== runtime) {
+                if (!isCurrent()) {
                     try { client.close(); } catch (_) {}
                     return;
                 }
@@ -591,7 +602,7 @@ class ScrollEngine {
                 holder.bridgeErrors.rcon = null;
                 return;
             } catch (err) {
-                if (this.getOrCreateHolder(instanceId).bridgeRuntime !== runtime) return;
+                if (!isCurrent()) return;
                 if (left <= 0) {
                     holder.bridgeErrors = holder.bridgeErrors || {};
                     holder.bridgeErrors.rcon = err && err.message ? err.message : String(err);
@@ -604,9 +615,14 @@ class ScrollEngine {
         tryOnce(attempts);
     }
 
-    _startSmpConnect(instanceId, runtime, port, attempts, holder) {
+    _startSmpConnect(instanceId, runtime, port, attempts, holder, epoch) {
         const bridgeConfig = require('./bridge/config.js');
         const instDir = this.resolveInstanceDir(instanceId);
+        const isCurrent = () => {
+            const h = this.getOrCreateHolder(instanceId);
+            return h.bridgeRuntime === runtime
+                && (epoch === undefined || Number(h.bridgeEpoch) === Number(epoch));
+        };
         let smpVersionOk = true;
         try {
             const { supportsMsmpVersion } = require('./bridge/adapters/smp.js');
@@ -618,11 +634,12 @@ class ScrollEngine {
             return;
         }
         const tryOnce = async (left) => {
-            if (this.getOrCreateHolder(instanceId).bridgeRuntime !== runtime) return;
+            if (!isCurrent()) return;
             let client = null;
             try {
                 const secret = bridgeConfig.readManagementSecret(instDir);
                 if (!secret) {
+                    if (!isCurrent()) return;
                     if (left <= 0) {
                         holder.bridgeErrors = holder.bridgeErrors || {};
                         holder.bridgeErrors.smp = '未读取到 management-server-secret（服务端可能不支持 MSMP 或尚未完成初始化）';
@@ -637,8 +654,8 @@ class ScrollEngine {
                 const adapter = createSmpAdapter({ client, instanceId, runtime });
                 await client.connect();
                 await client.discover();
-                // 连接期间实例可能已停止/桥已关闭：避免把旧连接挂到已销毁的运行时
-                if (this.getOrCreateHolder(instanceId).bridgeRuntime !== runtime) {
+                // 连接期间实例可能已停止/桥已重建：避免把旧连接挂到已变更的运行时
+                if (!isCurrent()) {
                     try { client.close(); } catch (_) {}
                     return;
                 }
@@ -662,6 +679,7 @@ class ScrollEngine {
                 }
             } catch (err) {
                 if (client) { try { client.close(); } catch (_) {} }
+                if (!isCurrent()) return;
                 if (left <= 0) {
                     holder.bridgeErrors = holder.bridgeErrors || {};
                     holder.bridgeErrors.smp = err && err.message ? err.message : String(err);
@@ -679,8 +697,10 @@ class ScrollEngine {
         const iid = instanceId || this.getActiveInstanceId() || 'default';
         const holder = this.instanceHolders.get(iid);
         if (!holder) return;
+        holder.bridgeEpoch = (Number(holder.bridgeEpoch) || 0) + 1;
         try { if (holder.bridgeRuntime) holder.bridgeRuntime.close(); } catch (_) {}
-        holder.bridgeRuntime = null;
+        // 保留 runtime 对象本身：卷轴上下文持有它的引用；服务器下次启动时
+        // connectInstanceBridge 会在同一对象上重新挂载新的 RCON / MSMP 连接。
         holder.bridgeErrors = {};
     }
 

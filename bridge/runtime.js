@@ -1129,6 +1129,7 @@ class InstanceBridgeRuntime {
 
     attachRconClient(client) {
         this.rconClient = client || null;
+        this.invalidateCapabilities();
     }
 
     attachSmpAdapter(adapter) {

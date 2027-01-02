@@ -702,7 +702,7 @@ export default {
                                              class="mc-item-slot" 
                                              :class="{active: selectedItem && selectedItem.id === item.id}"
                                              @click="selectItem(item)">
-                                            <img :src="'/img/items/' + item.no + '.png'" class="mc-item-img" width="34" height="34" onerror="this.src='/img/items/0.png'">
+                                            <inventory-icon :item="item" :icon="'/img/items/' + item.no + '.png'" :is-block="isBlockItem(item)"></inventory-icon>
                                             <div class="mc-item-tooltip">
                                                 <div class="fw-bold">{{ store.lang === 'zh' ? item.namecn : item.nameen }}</div>
                                                 <div class="small text-muted" style="font-size:0.7rem; margin-bottom: 2px;">{{ store.lang === 'zh' ? item.nameen : item.namecn }}</div>
@@ -778,7 +778,7 @@ export default {
                                 <div class="mc-selection-details p-3 rounded-3 mb-3 d-flex flex-column flex-sm-row align-items-center justify-content-between gap-3">
                                     <div class="d-flex align-items-center gap-3 min-w-0 w-100">
                                         <div class="mc-selected-icon-box">
-                                            <img v-if="selectedItem && selectedItem.no !== 'custom'" :src="'/img/items/' + selectedItem.no + '.png'" class="mc-item-img" width="36" height="36" onerror="this.src='/img/items/0.png'">
+                                            <inventory-icon v-if="selectedItem && selectedItem.no !== 'custom'" :item="selectedItem" :icon="'/img/items/' + selectedItem.no + '.png'" :is-block="isBlockItem(selectedItem)"></inventory-icon>
                                             <span v-else class="fs-3">❓</span>
                                         </div>
                                         <div class="min-w-0">
@@ -2279,7 +2279,18 @@ export default {
                         position: relative;
                         transition: all 0.15s ease;
                         border-radius: 8px;
+                        perspective: 220px;
+                        overflow: visible;
                     }
+                    .mc-item-slot .inv-icon-3d { width: 34px; height: 34px; }
+                    .mc-item-slot .inventory-item-img { width: 32px; height: 32px; }
+                    .mc-item-slot .inv-block-cube { --cube-half: 17px; width: 34px; height: 34px; }
+                    .mc-item-slot:hover .inv-block-cube { transform: rotateX(-18deg) rotateY(-62deg) translateZ(3px) scale(1.08); }
+                    .mc-item-slot:hover .inv-icon-3d { transform: rotateY(-22deg) rotateX(12deg) translateZ(2px) scale(1.08); }
+                    .mc-selected-icon-box { perspective: 220px; overflow: visible; }
+                    .mc-selected-icon-box .inv-icon-3d { width: 38px; height: 38px; }
+                    .mc-selected-icon-box .inventory-item-img { width: 36px; height: 36px; }
+                    .mc-selected-icon-box .inv-block-cube { --cube-half: 18px; width: 36px; height: 36px; }
                     .mc-item-slot:hover {
                         background: var(--c-bg-base);
                         border-color: var(--c-primary);
@@ -2472,7 +2483,7 @@ export default {
                     .inventory-slot:hover .inv-icon-3d { transform: rotateY(-24deg) rotateX(14deg) translateZ(3px) scale(1.16); filter: drop-shadow(2px 4px 2px rgba(0,0,0,.5)); }
                     .inv-block-cube { --cube-half: 15px; width: 30px; height: 30px; position: relative; transform-style: preserve-3d; transform: rotateX(-22deg) rotateY(-38deg); transition: transform .2s ease; }
                     .inventory-slot:hover .inv-block-cube { transform: rotateX(-18deg) rotateY(-62deg) translateZ(3px) scale(1.14); }
-                    .inv-block-face { position: absolute; inset: 0; background-size: 100% 100%; background-repeat: no-repeat; image-rendering: pixelated; backface-visibility: hidden; box-shadow: inset 0 0 0 1px rgba(0,0,0,.18); }
+                    .inv-block-face { position: absolute; inset: 0; background-size: 100% 100%; background-repeat: no-repeat; image-rendering: pixelated; backface-visibility: hidden; box-shadow: none; border: 0; outline: 0; }
                     .inv-block-face.face-front { transform: translateZ(var(--cube-half)); filter: brightness(1); }
                     .inv-block-face.face-back { transform: rotateY(180deg) translateZ(var(--cube-half)); filter: brightness(.55); }
                     .inv-block-face.face-right { transform: rotateY(90deg) translateZ(var(--cube-half)); filter: brightness(.72); }
